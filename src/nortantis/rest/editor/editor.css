@@ -138,6 +138,8 @@ svg:not(.map-overlay) {
 	user-select: none;
 }
 .map-image {
+	position: relative;
+	z-index: 0;
 	display: block;
 	max-width: none;
 	border: 1px solid rgba(216, 139, 53, 0.18);
@@ -146,10 +148,19 @@ svg:not(.map-overlay) {
 	user-select: none;
 	-webkit-user-drag: none;
 }
-.map-overlay {
+.optimistic-map {
 	position: absolute;
 	inset: 0;
 	z-index: 1;
+	display: block;
+	width: 100%;
+	height: 100%;
+	pointer-events: none;
+}
+.map-overlay {
+	position: absolute;
+	inset: 0;
+	z-index: 2;
 	display: block;
 	width: 100%;
 	height: 100%;

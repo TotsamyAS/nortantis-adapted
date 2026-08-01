@@ -90,6 +90,11 @@ public class NortantisRestServer
 	private static final String PROJECTS_LOG_PREFIX = "[nortantis-projects-service]";
 	private static final String SAVE_EXPORT_LOG_PREFIX = "[nortantis-save-export-service]";
 	private static final String ASSETS_LOG_PREFIX = "[nortantis-assets-service]";
+	private static final String TOPOLOGY_LOG_PREFIX = "[nortantis-topology-service]";
+	private static final String OPTIMISTIC_RENDER_LOG_PREFIX = "[nortantis-optimistic-render]";
+	private static final String GESTURE_BATCH_LOG_PREFIX = "[nortantis-gesture-batch]";
+	private static final String PATCH_PIPELINE_LOG_PREFIX = "[nortantis-patch-pipeline]";
+	private static final int MAX_TERRAIN_STROKE_POINTS = 2048;
 	private static final ConcurrentHashMap<String, Boolean> SERVICE_LOGGING = new ConcurrentHashMap<>();
 	private static final ConcurrentHashMap<String, EditorSession> EDITOR_SESSIONS = new ConcurrentHashMap<>();
 
@@ -325,6 +330,7 @@ public class NortantisRestServer
 
 	private static void editorSessionTopology(HttpExchange exchange) throws IOException
 	{
+		long startedAt = System.nanoTime();
 		if (!exchange.getRequestMethod().equals("POST"))
 		{
 			send(exchange, 405, "application/json", "{\"ok\":false}".getBytes(StandardCharsets.UTF_8));
@@ -349,10 +355,18 @@ public class NortantisRestServer
 				topology.append("}");
 				result = topology.toString();
 			}
+			if (isToolLoggingEnabled(ToolLog.TOPOLOGY))
+			{
+				toolLog(ToolLog.TOPOLOGY, "response:success", "sessionId", sessionId, "durationMs", elapsedMs(startedAt), "centerCount", session.mapParts.graph.centers.size(), "responseChars", result.length());
+			}
 			send(exchange, 200, "application/json", result.getBytes(StandardCharsets.UTF_8));
 		}
 		catch (Exception ex)
 		{
+			if (isToolLoggingEnabled(ToolLog.TOPOLOGY))
+			{
+				toolLog(ToolLog.TOPOLOGY, "response:error", "durationMs", elapsedMs(startedAt), "error", ex.toString());
+			}
 			send(exchange, 400, "application/json", ("{\"ok\":false,\"error\":\"" + escape(ex.getMessage()) + "\"}").getBytes(StandardCharsets.UTF_8));
 		}
 	}
@@ -1305,7 +1319,16 @@ public class NortantisRestServer
 				+ session.map.getHeight() + ",\"borderPadding\":" + (borderPadding / resolution) + ",\"previewBorderPadding\":" + borderPadding
 				+ ",\"textStyles\":" + textStylesJson(session.settings)
 				+ ",\"canUndo\":" + session.canUndo() + ",\"canRedo\":" + session.canRedo()
-				+ ",\"capabilities\":{\"text\":true,\"landWaterBrush\":true,\"jpgExport\":true,\"icons\":true,\"roads\":true,\"regions\":true}";
+				+ ",\"logging\":" + clientLoggingJson()
+				+ ",\"capabilities\":{\"text\":true,\"landWaterBrush\":true,\"terrainStroke\":true,\"clientTopology\":true,\"jpgExport\":true,\"icons\":true,\"roads\":true,\"regions\":true}";
+	}
+
+	private static String clientLoggingJson()
+	{
+		return "{\"TOPOLOGY_LOGGING\":" + isServiceLoggingEnabled("TOPOLOGY_LOGGING")
+				+ ",\"OPTIMISTIC_RENDER_LOGGING\":" + isServiceLoggingEnabled("OPTIMISTIC_RENDER_LOGGING")
+				+ ",\"GESTURE_BATCH_LOGGING\":" + isServiceLoggingEnabled("GESTURE_BATCH_LOGGING")
+				+ ",\"PATCH_PIPELINE_LOGGING\":" + isServiceLoggingEnabled("PATCH_PIPELINE_LOGGING") + "}";
 	}
 
 	private static String textStylesJson(MapSettings settings)
@@ -1495,21 +1518,9 @@ public class NortantisRestServer
 			settings.edits.textBoundsNeedRefresh = true;
 			return;
 		}
-		if ("terrain.brush".equals(type))
+		if ("terrain.brush".equals(type) || "terrain.stroke".equals(type))
 		{
-			ensureEdits(settings);
-			String mode = ((String) command.get("mode")).trim();
-			double resolution = settings.resolution == 0.0 ? 1.0 : settings.resolution;
-			int borderPadding = borderPadding(settings);
-			double x = ((Number) command.get("x")).doubleValue() * resolution - borderPadding;
-			double y = ((Number) command.get("y")).doubleValue() * resolution - borderPadding;
-			double radius = ((Number) command.get("radius")).doubleValue() * resolution;
-			if (isBrushLoggingEnabled())
-			{
-				brushLog("command:terrain", "mode", mode, "x", x, "y", y, "radius", radius, "resolution", resolution, "borderPadding", borderPadding,
-						"borderPaddingRi", borderPadding / resolution, "editsInitialized", settings.edits.isInitialized());
-			}
-			applyTerrainBrush(settings, mode, new Point(x, y), radius);
+			applyTerrainCommand(settings, command);
 			return;
 		}
 		WorldGraph graph = MapCreator.createGraph(settings, !settings.edits.isInitialized());
@@ -1520,6 +1531,11 @@ public class NortantisRestServer
 		if (settings.edits.regionEdits.isEmpty())
 		{
 			settings.edits.initializeRegionEdits(graph.regions.values());
+		}
+		if (isRepeatedBrushCommand(command))
+		{
+			applyRepeatedBrushCommand(settings, graph, command, false, null);
+			return;
 		}
 		if ("icon.center.set".equals(type) || "icon.center.clear".equals(type) || "relief.erase".equals(type) || "trees.center.set".equals(type) || "trees.center.clear".equals(type) || "road.add".equals(type) || "road.draw".equals(type) || "road.erase".equals(type)
 				|| "river.draw".equals(type) || "river.erase".equals(type) || "region.paint".equals(type) || "region.islands.lasso".equals(type) || "region.boundary.draw".equals(type)
@@ -1534,7 +1550,7 @@ public class NortantisRestServer
 	private static boolean isIncrementalCommand(JSONObject command)
 	{
 		Object type = command.get("type");
-		return "terrain.brush".equals(type) || "text.add".equals(type) || "text.update".equals(type) || "text.delete".equals(type) || "icon.center.set".equals(type) || "icon.center.clear".equals(type) || "relief.erase".equals(type) || "trees.center.set".equals(type) || "trees.center.clear".equals(type) || "road.add".equals(type) || "road.draw".equals(type) || "road.erase".equals(type)
+		return "terrain.brush".equals(type) || "terrain.stroke".equals(type) || "trees.stroke".equals(type) || "relief.erase.stroke".equals(type) || "text.add".equals(type) || "text.update".equals(type) || "text.delete".equals(type) || "icon.center.set".equals(type) || "icon.center.clear".equals(type) || "relief.erase".equals(type) || "trees.center.set".equals(type) || "trees.center.clear".equals(type) || "road.add".equals(type) || "road.draw".equals(type) || "road.erase".equals(type)
 				|| "river.draw".equals(type) || "river.erase".equals(type) || "region.paint".equals(type) || "region.islands.lasso".equals(type)
 				|| "region.boundary.draw".equals(type) || "region.boundary.erase".equals(type);
 	}
@@ -1559,64 +1575,151 @@ public class NortantisRestServer
 		return "text.add".equals(type) || "text.update".equals(type) || "text.delete".equals(type);
 	}
 
-	private static void applyTerrainBrush(MapSettings settings, String mode, Point point, double radius)
+	private static boolean isRepeatedBrushCommand(JSONObject command)
+	{
+		if (command == null || !(command.get("type") instanceof String))
+		{
+			return false;
+		}
+		String type = (String) command.get("type");
+		return "trees.stroke".equals(type) || "relief.erase.stroke".equals(type);
+	}
+
+	private static String repeatedBrushSingleType(JSONObject command)
+	{
+		return switch ((String) command.get("type"))
+		{
+			case "trees.stroke" -> "trees.center.set";
+			case "relief.erase.stroke" -> "relief.erase";
+			default -> throw new IllegalArgumentException("Unknown repeated brush command");
+		};
+	}
+
+	private static Set<Integer> applyRepeatedBrushCommand(MapSettings settings, WorldGraph graph, JSONObject command, boolean sessionCoordinates, Integer sessionBorderPadding)
 	{
 		long startedAt = System.nanoTime();
-		WorldGraph graph = MapCreator.createGraph(settings, !settings.edits.isInitialized());
-		if (isBrushLoggingEnabled())
+		List<Point> points = readStrokePoints(command);
+		String singleType = repeatedBrushSingleType(command);
+		Set<Integer> changed = new HashSet<>();
+		for (Point point : points)
 		{
-			brushLog("graph:created", "durationMs", elapsedMs(startedAt), "centerCount", graph.centers.size(), "width", graph.getWidth(), "height", graph.getHeight());
+			JSONObject single = new JSONObject();
+			single.putAll(command);
+			single.put("type", singleType);
+			single.remove("points");
+			single.put("x", point.x);
+			single.put("y", point.y);
+			changed.addAll(applyMapToolCommand(settings, graph, single, sessionCoordinates, sessionBorderPadding));
 		}
+		if (isToolLoggingEnabled(ToolLog.GESTURE_BATCH))
+		{
+			toolLog(ToolLog.GESTURE_BATCH, "brush:applied", "type", command.get("type"), "pointCount", points.size(), "uniqueChangedCount", changed.size(), "durationMs", elapsedMs(startedAt));
+		}
+		return changed;
+	}
+
+	private static List<Point> readStrokePoints(JSONObject command)
+	{
+		if (!(command.get("points") instanceof JSONArray))
+		{
+			throw new IllegalArgumentException("Missing brush stroke points");
+		}
+		JSONArray rawPoints = (JSONArray) command.get("points");
+		if (rawPoints.isEmpty() || rawPoints.size() > MAX_TERRAIN_STROKE_POINTS)
+		{
+			throw new IllegalArgumentException("Invalid brush stroke point count");
+		}
+		List<Point> points = new ArrayList<>(rawPoints.size());
+		for (Object rawPoint : rawPoints)
+		{
+			if (!(rawPoint instanceof JSONArray) || ((JSONArray) rawPoint).size() < 2)
+			{
+				throw new IllegalArgumentException("Invalid brush stroke point");
+			}
+			JSONArray pair = (JSONArray) rawPoint;
+			points.add(readTerrainCommandPoint(pair.get(0), pair.get(1)));
+		}
+		return points;
+	}
+
+	private static void applyTerrainCommand(MapSettings settings, JSONObject command)
+	{
+		long startedAt = System.nanoTime();
+		ensureEdits(settings);
+		String mode = readTerrainMode(command);
+		double resolution = settings.resolution == 0.0 ? 1.0 : settings.resolution;
+		int borderPadding = borderPadding(settings);
+		double radius = readTerrainRadius(command) * resolution;
+		List<Point> commandPoints = readTerrainCommandPoints(command);
+		WorldGraph graph = MapCreator.createGraph(settings, !settings.edits.isInitialized());
 		if (!settings.edits.isInitialized())
 		{
 			settings.edits.initializeCenterEdits(graph.centers);
-			if (isBrushLoggingEnabled())
+		}
+		Set<Integer> changedIds = new HashSet<>();
+		for (Point commandPoint : commandPoints)
+		{
+			Point point = new Point(commandPoint.x * resolution - borderPadding, commandPoint.y * resolution - borderPadding);
+			Set<Center> selected = selectCentersForBrush(graph, point, radius);
+			Integer regionIdToExpand = "land".equals(mode) ? findNearestRegionId(settings, graph, point) : null;
+			for (Center center : selected)
 			{
-				brushLog("edits:initialized", "durationMs", elapsedMs(startedAt), "centerEditCount", settings.edits.centerEdits.size());
+				changedIds.add(center.index);
+				applyCenterTerrainEdit(settings, center, mode, regionIdToExpand);
 			}
 		}
+		if (isBrushLoggingEnabled())
+		{
+			brushLog("command:terrain", "type", command.get("type"), "mode", mode, "pointCount", commandPoints.size(), "radius", radius, "changedCount", changedIds.size(), "durationMs", elapsedMs(startedAt));
+		}
+	}
 
-		long selectStartedAt = System.nanoTime();
-		Set<Center> selected = selectCentersForBrush(graph, point, radius);
-		Integer regionIdToExpand = "land".equals(mode) ? findNearestRegionId(settings, graph, point) : null;
-		if (isBrushLoggingEnabled())
+	private static String readTerrainMode(JSONObject command)
+	{
+		String mode = command.get("mode") instanceof String ? ((String) command.get("mode")).trim() : "";
+		if (!("land".equals(mode) || "water".equals(mode)))
 		{
-			brushLog("centers:selected", "durationMs", elapsedMs(selectStartedAt), "selectedCount", selected.size(), "regionIdToExpand", regionIdToExpand);
+			throw new IllegalArgumentException("Unknown terrain brush mode: " + mode);
 		}
-		int changed = 0;
-		for (Center center : selected)
+		return mode;
+	}
+
+	private static double readTerrainRadius(JSONObject command)
+	{
+		if (!(command.get("radius") instanceof Number))
 		{
-			CenterEdit edit = settings.edits.centerEdits.get(center.index);
-			if (edit == null)
-			{
-				edit = new CenterEdit(center.index, center.isWater, center.isLake, center.region != null ? center.region.id : null, null, null);
-			}
-			if ("water".equals(mode))
-			{
-				if (!edit.isWater || edit.isLake || edit.regionId != null || edit.trees != null)
-				{
-					changed++;
-				}
-				settings.edits.centerEdits.put(edit.index, new CenterEdit(edit.index, true, false, null, edit.icon, null));
-			}
-			else if ("land".equals(mode))
-			{
-				Integer regionId = edit.regionId != null ? edit.regionId : regionIdToExpand;
-				if (edit.isWater || edit.isLake || (regionId != null && !regionId.equals(edit.regionId)))
-				{
-					changed++;
-				}
-				settings.edits.centerEdits.put(edit.index, new CenterEdit(edit.index, false, false, regionId, edit.icon, edit.trees));
-			}
-			else
-			{
-				throw new IllegalArgumentException("Unknown terrain brush mode: " + mode);
-			}
+			throw new IllegalArgumentException("Missing terrain brush radius");
 		}
-		if (isBrushLoggingEnabled())
+		double radius = ((Number) command.get("radius")).doubleValue();
+		if (!Double.isFinite(radius) || radius < 0.0 || radius > 4096.0)
 		{
-			brushLog("terrain:applied", "durationMs", elapsedMs(startedAt), "selectedCount", selected.size(), "changedCount", changed);
+			throw new IllegalArgumentException("Invalid terrain brush radius");
 		}
+		return radius;
+	}
+
+	private static List<Point> readTerrainCommandPoints(JSONObject command)
+	{
+		if ("terrain.brush".equals(command.get("type")))
+		{
+			return List.of(readTerrainCommandPoint(command.get("x"), command.get("y")));
+		}
+		return readStrokePoints(command);
+	}
+
+	private static Point readTerrainCommandPoint(Object xValue, Object yValue)
+	{
+		if (!(xValue instanceof Number) || !(yValue instanceof Number))
+		{
+			throw new IllegalArgumentException("Invalid terrain point coordinates");
+		}
+		double x = ((Number) xValue).doubleValue();
+		double y = ((Number) yValue).doubleValue();
+		if (!Double.isFinite(x) || !Double.isFinite(y))
+		{
+			throw new IllegalArgumentException("Invalid terrain point coordinates");
+		}
+		return new Point(x, y);
 	}
 
 	private static IncrementalPreview applyIncrementalEdit(MapSettings persistedSettings, JSONObject command, EditorSession session, boolean returnPreview) throws IOException
@@ -1644,9 +1747,18 @@ public class NortantisRestServer
 			}
 			boolean sharedSettings = persistedSettings == session.settings;
 			Set<Integer> changedIds;
-			if ("terrain.brush".equals(command.get("type")))
+			if ("terrain.brush".equals(command.get("type")) || "terrain.stroke".equals(command.get("type")))
 			{
-				changedIds = applyTerrainBrushToSession(persistedSettings, command, session, sharedSettings);
+				changedIds = applyTerrainCommandToSession(persistedSettings, command, session, sharedSettings);
+			}
+			else if (isRepeatedBrushCommand(command))
+			{
+				Integer sessionBorderPadding = borderPadding(session);
+				changedIds = applyRepeatedBrushCommand(session.settings, session.mapParts.graph, command, true, sessionBorderPadding);
+				if (!sharedSettings)
+				{
+					applyRepeatedBrushCommand(persistedSettings, session.mapParts.graph, command, true, sessionBorderPadding);
+				}
 			}
 			else if (isTextCommand(command))
 			{
@@ -1722,6 +1834,7 @@ public class NortantisRestServer
 
 	private static IncrementalPreview createIncrementalPreview(Image map, IntRectangle bounds) throws IOException
 	{
+		long startedAt = System.nanoTime();
 		if (bounds == null)
 		{
 			return null;
@@ -1733,7 +1846,12 @@ public class NortantisRestServer
 		}
 		try (Image patch = map.copySubImage(clipped))
 		{
-			return new IncrementalPreview(imageToBase64(patch, ".png"), clipped);
+			String base64 = imageToBase64(patch, ".png");
+			if (isToolLoggingEnabled(ToolLog.PATCH_PIPELINE))
+			{
+				toolLog(ToolLog.PATCH_PIPELINE, "encode:success", "durationMs", elapsedMs(startedAt), "x", clipped.x, "y", clipped.y, "width", clipped.width, "height", clipped.height, "base64Length", base64.length());
+			}
+			return new IncrementalPreview(base64, clipped);
 		}
 	}
 
@@ -1788,36 +1906,39 @@ public class NortantisRestServer
 		}
 	}
 
-	private static Set<Integer> applyTerrainBrushToSession(MapSettings persistedSettings, JSONObject command, EditorSession session, boolean sharedSettings)
+	private static Set<Integer> applyTerrainCommandToSession(MapSettings persistedSettings, JSONObject command, EditorSession session, boolean sharedSettings)
 	{
-		String mode = ((String) command.get("mode")).trim();
+		long startedAt = System.nanoTime();
+		String mode = readTerrainMode(command);
 		double resolution = session.settings.resolution == 0.0 ? 1.0 : session.settings.resolution;
 		int borderPadding = borderPadding(session);
-		double commandX = ((Number) command.get("x")).doubleValue();
-		double commandY = ((Number) command.get("y")).doubleValue();
-		double commandRadius = ((Number) command.get("radius")).doubleValue();
-		double x = commandX * resolution - borderPadding;
-		double y = commandY * resolution - borderPadding;
-		double radius = commandRadius * resolution;
-		Point point = new Point(x, y);
-		Set<Center> selected = selectCentersForBrush(session.mapParts.graph, point, radius);
-		Integer regionIdToExpand = "land".equals(mode) ? findNearestRegionId(session.settings, session.mapParts.graph, point) : null;
+		double radius = readTerrainRadius(command) * resolution;
+		List<Point> commandPoints = readTerrainCommandPoints(command);
+		Set<Integer> changedIds = new HashSet<>();
+		int selectionCount = 0;
+		for (Point commandPoint : commandPoints)
+		{
+			Point point = new Point(commandPoint.x * resolution - borderPadding, commandPoint.y * resolution - borderPadding);
+			Set<Center> selected = selectCentersForBrush(session.mapParts.graph, point, radius);
+			selectionCount += selected.size();
+			Integer regionIdToExpand = "land".equals(mode) ? findNearestRegionId(session.settings, session.mapParts.graph, point) : null;
+			for (Center center : selected)
+			{
+				changedIds.add(center.index);
+				applyCenterTerrainEdit(session.settings, center, mode, regionIdToExpand);
+				if (!sharedSettings)
+				{
+					applyCenterTerrainEdit(persistedSettings, center, mode, regionIdToExpand);
+				}
+			}
+		}
 		if (isBrushLoggingEnabled())
 		{
-			brushLog("coordinates:edit", "mode", mode, "commandX", commandX, "commandY", commandY, "commandRadius", commandRadius, "scaledX", x, "scaledY", y,
-					"scaledRadius", radius, "resolution", resolution, "mapWidth", session.map.getWidth(), "mapHeight", session.map.getHeight(), "coordinateWidth",
-					session.map.getWidth() / resolution, "coordinateHeight", session.map.getHeight() / resolution, "borderPadding", borderPadding,
-					"borderPaddingRi", borderPadding / resolution, "selectedCount", selected.size(), "regionIdToExpand", regionIdToExpand);
+			brushLog("coordinates:edit", "type", command.get("type"), "mode", mode, "pointCount", commandPoints.size(), "selectionCount", selectionCount, "uniqueChangedCount", changedIds.size(), "radius", radius, "resolution", resolution, "borderPadding", borderPadding, "durationMs", elapsedMs(startedAt));
 		}
-		Set<Integer> changedIds = new HashSet<>();
-		for (Center center : selected)
+		if (isToolLoggingEnabled(ToolLog.GESTURE_BATCH))
 		{
-			changedIds.add(center.index);
-			applyCenterTerrainEdit(session.settings, center, mode, regionIdToExpand);
-			if (!sharedSettings)
-			{
-				applyCenterTerrainEdit(persistedSettings, center, mode, regionIdToExpand);
-			}
+			toolLog(ToolLog.GESTURE_BATCH, "terrain:applied", "pointCount", commandPoints.size(), "selectionCount", selectionCount, "uniqueChangedCount", changedIds.size(), "durationMs", elapsedMs(startedAt));
 		}
 		return changedIds;
 	}
@@ -3807,7 +3928,16 @@ public class NortantisRestServer
 				result.append(",");
 			}
 			firstCenter = false;
-			result.append("{\"index\":").append(center.index).append(",\"points\":[");
+			CenterEdit centerEdit = session.settings.edits.centerEdits.get(center.index);
+			boolean isWater = centerEdit != null ? centerEdit.isWater : center.isWater;
+			boolean isLake = centerEdit != null ? centerEdit.isLake : center.isLake;
+			Integer regionId = centerEdit != null ? centerEdit.regionId : center.region == null ? null : center.region.id;
+			result.append("{\"index\":").append(center.index)
+					.append(",\"center\":[").append((center.loc.x + borderPadding) / resolution).append(",").append((center.loc.y + borderPadding) / resolution).append("]")
+					.append(",\"isWater\":").append(isWater)
+					.append(",\"isLake\":").append(isLake)
+					.append(",\"regionId\":").append(regionId == null ? "null" : regionId)
+					.append(",\"points\":[");
 			boolean firstCorner = true;
 			for (Corner corner : center.corners)
 			{
@@ -4247,12 +4377,12 @@ public class NortantisRestServer
 		}
 		return switch ((String) command.get("type"))
 		{
-			case "terrain.brush" -> ToolLog.BRUSH;
+			case "terrain.brush", "terrain.stroke" -> ToolLog.BRUSH;
 			case "region.boundary.draw", "region.boundary.erase" -> ToolLog.BORDERS;
 			case "region.paint", "region.islands.lasso" -> ToolLog.REGION_PAINT;
 			case "text.add", "text.update", "text.delete" -> ToolLog.TEXT;
-			case "icon.center.set", "icon.center.clear", "relief.erase" -> ToolLog.ICONS;
-			case "trees.center.set", "trees.center.clear" -> ToolLog.FORESTS;
+			case "icon.center.set", "icon.center.clear", "relief.erase", "relief.erase.stroke" -> ToolLog.ICONS;
+			case "trees.center.set", "trees.center.clear", "trees.stroke" -> ToolLog.FORESTS;
 			case "road.add", "road.draw", "road.erase" -> ToolLog.ROADS;
 			case "river.draw", "river.erase" -> ToolLog.RIVERS;
 			default -> null;
@@ -4277,7 +4407,11 @@ public class NortantisRestServer
 		GENERATION("GENERATION_LOGGING", GENERATION_LOG_PREFIX),
 		PROJECTS("PROJECTS_LOGGING", PROJECTS_LOG_PREFIX),
 		SAVE_EXPORT("SAVE_EXPORT_LOGGING", SAVE_EXPORT_LOG_PREFIX),
-		ASSETS("ASSETS_LOGGING", ASSETS_LOG_PREFIX);
+		ASSETS("ASSETS_LOGGING", ASSETS_LOG_PREFIX),
+		TOPOLOGY("TOPOLOGY_LOGGING", TOPOLOGY_LOG_PREFIX),
+		OPTIMISTIC_RENDER("OPTIMISTIC_RENDER_LOGGING", OPTIMISTIC_RENDER_LOG_PREFIX),
+		GESTURE_BATCH("GESTURE_BATCH_LOGGING", GESTURE_BATCH_LOG_PREFIX),
+		PATCH_PIPELINE("PATCH_PIPELINE_LOGGING", PATCH_PIPELINE_LOG_PREFIX);
 
 		final String configKey;
 		final String prefix;

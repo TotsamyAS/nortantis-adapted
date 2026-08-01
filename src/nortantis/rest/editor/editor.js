@@ -68,6 +68,14 @@
 		cursorPoint: null,
 		brushPolygons: [],
 		brushEdges: [],
+		topology: null,
+		topologySessionId: null,
+		topologyLoading: false,
+		terrainGesture: null,
+		terrainOptimisticCommits: new Map(),
+		iconGesture: null,
+		optimisticCells: new Map(),
+		optimisticTokenCounter: 0,
 		editPending: false,
 		operationQueue: [],
 		operationIdleResolvers: [],
@@ -97,8 +105,28 @@
 	let queuedPathPreview = null;
 	let toastTimer = 0;
 	let previewPatchQueue = Promise.resolve();
+	let overlayRenderFrame = 0;
+	let topologyRequestVersion = 0;
+	const MAX_TERRAIN_STROKE_POINTS = 1024;
+	const MAX_ICON_STROKE_POINTS = 1024;
 
 	const byId = (id) => document.getElementById(id);
+
+	const CLIENT_LOG_PREFIXES = {
+		TOPOLOGY_LOGGING: '[nortantis-client-topology]',
+		OPTIMISTIC_RENDER_LOGGING: '[nortantis-client-optimistic]',
+		GESTURE_BATCH_LOGGING: '[nortantis-client-gesture]',
+		PATCH_PIPELINE_LOGGING: '[nortantis-client-patch]'
+	};
+
+	function clientLoggingEnabled(key) {
+		return Boolean(state.metadata?.logging?.[key]);
+	}
+
+	function clientLog(key, event, details = {}) {
+		if (!clientLoggingEnabled(key)) return;
+		console.debug(`${CLIENT_LOG_PREFIXES[key] || '[nortantis-client]'} ${event}`, details);
+	}
 
 	function normalizeTheme(value) {
 		return value === 'light' ? 'light' : 'dark';
@@ -144,6 +172,7 @@
 	const canvas = byId('canvas');
 	const mapSurface = byId('mapSurface');
 	const map = byId('map');
+	const optimisticMap = byId('optimisticMap');
 	const overlay = byId('mapOverlay');
 	const loading = byId('loading');
 	const emptyWorkspace = byId('emptyWorkspace');
@@ -850,51 +879,91 @@
 		renderViewControls();
 	}
 
-	function setPreview(base64, resetView, onReady) {
-		const version = ++state.previewVersion;
-		previewPatchQueue = new Promise((resolve) => {
+	function decodeBase64Image(base64) {
+		if (typeof createImageBitmap === 'function') {
+			const binary = atob(base64);
+			const bytes = new Uint8Array(binary.length);
+			for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+			return createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+		}
+		return new Promise((resolve, reject) => {
 			const image = new Image();
-			image.onload = () => {
-				if (version !== state.previewVersion) {
-					resolve();
-					return;
-				}
-				map.width = image.naturalWidth;
-				map.height = image.naturalHeight;
-				const context = map.getContext('2d');
-				if (context) {
-					context.clearRect(0, 0, map.width, map.height);
-					context.drawImage(image, 0, 0);
-					mapSurface.style.width = `${map.width}px`;
-					mapSurface.style.height = `${map.height}px`;
-					overlay.setAttribute('width', String(map.width));
-					overlay.setAttribute('height', String(map.height));
-					overlay.setAttribute('viewBox', `0 0 ${map.width} ${map.height}`);
-					if (resetView || !state.hasFit) fit(); else applyTransform();
-					renderOverlay();
-					onReady?.();
-				}
-				resolve();
-			};
-			image.onerror = () => resolve();
+			image.onload = () => resolve(image);
+			image.onerror = reject;
 			image.src = `data:image/png;base64,${base64}`;
 		});
 	}
 
+	function resizeOptimisticMap() {
+		if (!optimisticMap) return;
+		if (optimisticMap.width === map.width && optimisticMap.height === map.height) return;
+		optimisticMap.width = map.width;
+		optimisticMap.height = map.height;
+		redrawOptimisticMap();
+	}
+
+	function setPreview(base64, resetView, onReady) {
+		const version = ++state.previewVersion;
+		const startedAt = performance.now();
+		previewPatchQueue = decodeBase64Image(base64).then((image) => {
+			if (version !== state.previewVersion) {
+				image.close?.();
+				return;
+			}
+			map.width = image.naturalWidth || image.width;
+			map.height = image.naturalHeight || image.height;
+			const context = map.getContext('2d');
+			if (context) {
+				context.clearRect(0, 0, map.width, map.height);
+				context.drawImage(image, 0, 0);
+				mapSurface.style.width = `${map.width}px`;
+				mapSurface.style.height = `${map.height}px`;
+				resizeOptimisticMap();
+				overlay.setAttribute('width', String(map.width));
+				overlay.setAttribute('height', String(map.height));
+				overlay.setAttribute('viewBox', `0 0 ${map.width} ${map.height}`);
+				if (resetView || !state.hasFit) fit(); else applyTransform();
+				renderOverlay();
+				onReady?.();
+			}
+			image.close?.();
+			clientLog('PATCH_PIPELINE_LOGGING', 'full-preview:applied', {
+				durationMs: Math.round(performance.now() - startedAt),
+				width: map.width,
+				height: map.height,
+				base64Length: base64.length
+			});
+		}).catch((error) => {
+			clientLog('PATCH_PIPELINE_LOGGING', 'full-preview:error', { error: String(error) });
+		});
+		return previewPatchQueue;
+	}
+
 	function applyPreviewPatch(base64, bounds) {
-		if (!base64 || !bounds || !map.width || !map.height) return;
+		if (!base64 || !bounds || !map.width || !map.height) return Promise.resolve();
 		const version = state.previewVersion;
-		previewPatchQueue = previewPatchQueue.then(() => new Promise((resolve) => {
-			const image = new Image();
-			image.onload = () => {
-				if (version === state.previewVersion) {
-					map.getContext('2d')?.drawImage(image, Number(bounds.x), Number(bounds.y));
-				}
-				resolve();
-			};
-			image.onerror = () => resolve();
-			image.src = `data:image/png;base64,${base64}`;
-		}));
+		const queuedAt = performance.now();
+		previewPatchQueue = previewPatchQueue.catch((error) => {
+			clientLog('PATCH_PIPELINE_LOGGING', 'patch:queue-recovered', { error: String(error) });
+		}).then(async () => {
+			const decodeStartedAt = performance.now();
+			const image = await decodeBase64Image(base64);
+			const decodedAt = performance.now();
+			if (version === state.previewVersion) {
+				map.getContext('2d')?.drawImage(image, Number(bounds.x), Number(bounds.y));
+			}
+			image.close?.();
+			clientLog('PATCH_PIPELINE_LOGGING', 'patch:applied', {
+				queueMs: Math.round(decodeStartedAt - queuedAt),
+				decodeMs: Math.round(decodedAt - decodeStartedAt),
+				applyMs: Math.round(performance.now() - decodedAt),
+				base64Length: base64.length,
+				bounds
+			});
+		}).catch((error) => {
+			clientLog('PATCH_PIPELINE_LOGGING', 'patch:error', { error: String(error), bounds });
+		});
+		return previewPatchQueue;
 	}
 
 	function createProjectThumbnailBase64() {
@@ -936,6 +1005,8 @@
 		state.sessionId = null;
 		state.projectName = '';
 		setSessionMetadata(null);
+		resetTopology();
+		clearOptimisticState();
 		state.selectedText = null;
 		state.selectedAsset = null;
 		state.iconAssets = null;
@@ -957,6 +1028,8 @@
 		state.previewVersion += 1;
 		map.width = 0;
 		map.height = 0;
+		optimisticMap.width = 0;
+		optimisticMap.height = 0;
 		mapSurface.removeAttribute('style');
 		overlay.replaceChildren();
 		emptyWorkspace.hidden = false;
@@ -982,7 +1055,276 @@
 		return { x: bounds.left + point.x / state.metadata.width * bounds.width, y: bounds.top + point.y / state.metadata.height * bounds.height };
 	}
 
+	function resetTopology() {
+		topologyRequestVersion += 1;
+		state.topology = null;
+		state.topologySessionId = null;
+		state.topologyLoading = false;
+	}
+
+	function polygonCentroid(points) {
+		if (!points.length) return [0, 0];
+		let x = 0;
+		let y = 0;
+		points.forEach((point) => {
+			x += point[0];
+			y += point[1];
+		});
+		return [x / points.length, y / points.length];
+	}
+
+	function buildTopology(polygons) {
+		const startedAt = performance.now();
+		const normalized = [];
+		const byId = new Map();
+		for (const raw of polygons) {
+			if (!Number.isInteger(Number(raw?.index)) || !Array.isArray(raw?.points) || raw.points.length < 3) continue;
+			const points = raw.points
+				.map((point) => [Number(point?.[0]), Number(point?.[1])])
+				.filter((point) => Number.isFinite(point[0]) && Number.isFinite(point[1]));
+			if (points.length < 3) continue;
+			const center = Array.isArray(raw.center) && Number.isFinite(Number(raw.center[0])) && Number.isFinite(Number(raw.center[1]))
+				? [Number(raw.center[0]), Number(raw.center[1])]
+				: polygonCentroid(points);
+			let minX = center[0];
+			let minY = center[1];
+			let maxX = center[0];
+			let maxY = center[1];
+			for (const point of points) {
+				minX = Math.min(minX, point[0]);
+				minY = Math.min(minY, point[1]);
+				maxX = Math.max(maxX, point[0]);
+				maxY = Math.max(maxY, point[1]);
+			}
+			const polygon = {
+				index: Number(raw.index),
+				points,
+				center,
+				minX,
+				minY,
+				maxX,
+				maxY,
+				isWater: Boolean(raw.isWater),
+				isLake: Boolean(raw.isLake),
+				regionId: raw.regionId == null ? null : Number(raw.regionId)
+			};
+			normalized.push(polygon);
+			byId.set(polygon.index, polygon);
+		}
+		const longestSide = Math.max(Number(state.metadata?.width) || 1, Number(state.metadata?.height) || 1);
+		const cellSize = Math.max(24, Math.min(160, longestSide / 64));
+		const grid = new Map();
+		const keyFor = (x, y) => `${x}:${y}`;
+		for (const polygon of normalized) {
+			const minGridX = Math.floor(polygon.minX / cellSize);
+			const maxGridX = Math.floor(polygon.maxX / cellSize);
+			const minGridY = Math.floor(polygon.minY / cellSize);
+			const maxGridY = Math.floor(polygon.maxY / cellSize);
+			for (let gridX = minGridX; gridX <= maxGridX; gridX += 1) {
+				for (let gridY = minGridY; gridY <= maxGridY; gridY += 1) {
+					const key = keyFor(gridX, gridY);
+					const bucket = grid.get(key);
+					if (bucket) bucket.push(polygon);
+					else grid.set(key, [polygon]);
+				}
+			}
+		}
+		clientLog('TOPOLOGY_LOGGING', 'index:built', {
+			durationMs: Math.round(performance.now() - startedAt),
+			polygonCount: normalized.length,
+			gridBuckets: grid.size,
+			cellSize
+		});
+		return { polygons: normalized, byId, grid, cellSize, keyFor };
+	}
+
+	async function loadTopology(sessionId = state.sessionId) {
+		if (!sessionId || state.topologyLoading) return;
+		const version = ++topologyRequestVersion;
+		state.topologyLoading = true;
+		const startedAt = performance.now();
+		clientLog('TOPOLOGY_LOGGING', 'request:start', { sessionId });
+		try {
+			const json = await postJson('/api/editor/session/topology', { sessionId });
+			if (version !== topologyRequestVersion || sessionId !== state.sessionId) return;
+			if (json.metadata) setSessionMetadata(json.metadata);
+			state.topology = buildTopology(Array.isArray(json.polygons) ? json.polygons : []);
+			state.topologySessionId = sessionId;
+			clientLog('TOPOLOGY_LOGGING', 'request:success', {
+				durationMs: Math.round(performance.now() - startedAt),
+				polygonCount: state.topology.polygons.length
+			});
+			if (state.cursorPoint) updateBrushFeedback(state.cursorPoint);
+		} catch (error) {
+			if (version !== topologyRequestVersion || sessionId !== state.sessionId) return;
+			state.topology = null;
+			state.topologySessionId = null;
+			clientLog('TOPOLOGY_LOGGING', 'request:error', { durationMs: Math.round(performance.now() - startedAt), error: String(error) });
+		} finally {
+			if (version === topologyRequestVersion) state.topologyLoading = false;
+		}
+	}
+
+	function topologyReady() {
+		return Boolean(state.topology && state.topologySessionId === state.sessionId);
+	}
+
+	function topologyCandidates(point, radius) {
+		if (!topologyReady()) return [];
+		const { grid, cellSize, keyFor } = state.topology;
+		const minGridX = Math.floor((point.x - radius) / cellSize);
+		const maxGridX = Math.floor((point.x + radius) / cellSize);
+		const minGridY = Math.floor((point.y - radius) / cellSize);
+		const maxGridY = Math.floor((point.y + radius) / cellSize);
+		const candidates = new Map();
+		for (let gridX = minGridX; gridX <= maxGridX; gridX += 1) {
+			for (let gridY = minGridY; gridY <= maxGridY; gridY += 1) {
+				for (const polygon of grid.get(keyFor(gridX, gridY)) || []) candidates.set(polygon.index, polygon);
+			}
+		}
+		return [...candidates.values()];
+	}
+
+	function selectTopologyPolygons(point, radius) {
+		const startedAt = performance.now();
+		const radiusSquared = radius * radius;
+		const candidates = topologyCandidates(point, radius);
+		const selected = candidates.filter((polygon) => {
+			const centerDx = polygon.center[0] - point.x;
+			const centerDy = polygon.center[1] - point.y;
+			if (centerDx * centerDx + centerDy * centerDy <= radiusSquared) return true;
+			return polygon.points.some(([x, y]) => {
+				const dx = x - point.x;
+				const dy = y - point.y;
+				return dx * dx + dy * dy <= radiusSquared;
+			});
+		});
+		if (!selected.length && state.topology?.polygons.length) {
+			let closest = null;
+			let closestDistance = Number.POSITIVE_INFINITY;
+			for (const polygon of candidates.length ? candidates : state.topology.polygons) {
+				const dx = polygon.center[0] - point.x;
+				const dy = polygon.center[1] - point.y;
+				const distance = dx * dx + dy * dy;
+				if (distance < closestDistance) {
+					closest = polygon;
+					closestDistance = distance;
+				}
+			}
+			if (closest) selected.push(closest);
+		}
+		clientLog('TOPOLOGY_LOGGING', 'selection:local', {
+			durationMs: Math.round((performance.now() - startedAt) * 100) / 100,
+			candidateCount: candidates.length,
+			selectedCount: selected.length,
+			radius
+		});
+		return selected;
+	}
+
+	function optimisticContext() {
+		return optimisticMap?.getContext('2d') || null;
+	}
+
+	function optimisticFill(mode) {
+		if (mode === 'water') return 'rgba(42, 104, 148, 0.68)';
+		if (mode === 'trees') return 'rgba(55, 126, 69, 0.58)';
+		if (mode === 'erase') return 'rgba(166, 73, 60, 0.46)';
+		return 'rgba(181, 132, 70, 0.62)';
+	}
+
+	function drawOptimisticPolygon(polygon, mode, context = optimisticContext()) {
+		if (!context || !polygon?.points?.length || !state.metadata || !map.width || !map.height) return;
+		context.beginPath();
+		polygon.points.forEach(([x, y], index) => {
+			const preview = projectToPreview({ x, y });
+			if (index === 0) context.moveTo(preview.x, preview.y);
+			else context.lineTo(preview.x, preview.y);
+		});
+		context.closePath();
+		context.fillStyle = optimisticFill(mode);
+		context.fill();
+	}
+
+	function redrawOptimisticMap() {
+		const context = optimisticContext();
+		if (!context) return;
+		context.clearRect(0, 0, optimisticMap.width, optimisticMap.height);
+		for (const [centerId, optimistic] of state.optimisticCells) {
+			const polygon = optimistic.polygon || state.topology?.byId.get(centerId);
+			if (polygon) drawOptimisticPolygon(polygon, optimistic.mode, context);
+		}
+	}
+
+	function clearOptimisticState() {
+		state.optimisticCells.clear();
+		state.terrainOptimisticCommits.clear();
+		state.terrainGesture = null;
+		state.iconGesture = null;
+		optimisticContext()?.clearRect(0, 0, optimisticMap.width, optimisticMap.height);
+	}
+
+	function addOptimisticPolygons(polygons, mode, token) {
+		const context = optimisticContext();
+		let changed = 0;
+		for (const polygon of polygons) {
+			const previous = state.optimisticCells.get(polygon.index);
+			if (previous?.token === token && previous.mode === mode) continue;
+			state.optimisticCells.set(polygon.index, { token, mode, polygon });
+			drawOptimisticPolygon(polygon, mode, context);
+			changed += 1;
+		}
+		if (changed) clientLog('OPTIMISTIC_RENDER_LOGGING', 'cells:painted', { token, mode, changed, pending: state.optimisticCells.size });
+	}
+
+	function settleOptimisticCommit(commit, succeeded) {
+		if (!commit) return;
+		state.terrainOptimisticCommits.delete(commit.token);
+		let cleared = 0;
+		for (const [centerId, optimistic] of [...state.optimisticCells]) {
+			if (optimistic?.token !== commit.token) continue;
+			state.optimisticCells.delete(centerId);
+			if (succeeded && commit.kind === 'terrain') {
+				const polygon = state.topology?.byId.get(centerId);
+				if (polygon) {
+					polygon.isWater = commit.mode === 'water';
+					polygon.isLake = false;
+				}
+			}
+			cleared += 1;
+		}
+		redrawOptimisticMap();
+		clientLog('OPTIMISTIC_RENDER_LOGGING', succeeded ? 'commit:confirmed' : 'commit:rolled-back', {
+			token: commit.token,
+			cleared,
+			pending: state.optimisticCells.size
+		});
+	}
+
+	function addServerTerrainPreviewToOptimisticFill(request, polygons) {
+		if (request.type !== 'terrain.brush' || !request.terrainToken || !Array.isArray(polygons) || !polygons.length) return;
+		const commit = state.terrainOptimisticCommits.get(request.terrainToken);
+		if (!commit) return;
+		for (const polygon of polygons) {
+			if (Number.isInteger(polygon?.index)) commit.centerIds.add(polygon.index);
+		}
+		addOptimisticPolygons(polygons, commit.mode, commit.token);
+		clientLog('OPTIMISTIC_RENDER_LOGGING', 'terrain:server-preview-applied', {
+			token: commit.token,
+			polygonCount: polygons.length,
+			totalCenterCount: commit.centerIds.size
+		});
+	}
+
 	function renderOverlay() {
+		if (overlayRenderFrame) return;
+		overlayRenderFrame = requestAnimationFrame(() => {
+			overlayRenderFrame = 0;
+			renderOverlayNow();
+		});
+	}
+
+	function renderOverlayNow() {
 		overlay.replaceChildren();
 		if (state.pathPreviewEdges.length) {
 			state.pathPreviewEdges.filter((edge) => edge.internal).forEach((edge) => appendOverlayPath(edge.points, 'path-edge-internal'));
@@ -1066,13 +1408,31 @@
 			renderOverlay();
 			return;
 		}
+		// Terrain preview must use the canonical server-side center selection.
+		// The local topology lookup is intentionally retained only for icon brushes.
+		if (state.activeTool !== 'terrain' && topologyReady()) {
+			if (state.drawing && state.activeTool === 'icons') {
+				state.brushPolygons = [];
+				state.brushEdges = [];
+				renderOverlay();
+				return;
+			}
+			state.brushPolygons = selectTopologyPolygons(point, brush.radius);
+			state.brushEdges = [];
+			window.clearTimeout(brushSelectionTimer);
+			brushSelectionVersion += 1;
+			queuedBrushSelection = null;
+			renderOverlay();
+			return;
+		}
 		state.brushPolygons = [];
 		state.brushEdges = [];
 		renderOverlay();
 		window.clearTimeout(brushSelectionTimer);
 		const version = ++brushSelectionVersion;
 		const type = state.activeTool === 'icons' ? 'trees.brush' : 'terrain.brush';
-		brushSelectionTimer = window.setTimeout(() => requestBrushSelection({ point, radius: brush.radius, type, version }), 45);
+		const terrainToken = type === 'terrain.brush' ? state.terrainGesture?.token || null : null;
+		brushSelectionTimer = window.setTimeout(() => requestBrushSelection({ point, radius: brush.radius, type, version, terrainToken }), 45);
 	}
 
 	async function requestBrushSelection(request) {
@@ -1087,8 +1447,10 @@
 					sessionId: state.sessionId,
 					command: { type: request.type, x: request.point.x, y: request.point.y, radius: request.radius }
 				});
+				const polygons = Array.isArray(json.polygons) ? json.polygons : [];
+				addServerTerrainPreviewToOptimisticFill(request, polygons);
 				if (request.version !== brushSelectionVersion) return;
-				state.brushPolygons = Array.isArray(json.polygons) ? json.polygons : [];
+				state.brushPolygons = polygons;
 				state.brushEdges = Array.isArray(json.edges) ? json.edges : [];
 				renderOverlay();
 			} catch {
@@ -1162,6 +1524,8 @@
 		state.selectedText = null;
 		state.iconAssets = null;
 		state.selectedAsset = null;
+		resetTopology();
+		clearOptimisticState();
 		state.historyGroup = null;
 		clearOperationQueue();
 		state.canUndo = false;
@@ -1189,7 +1553,10 @@
 				if (event === 'result') {
 					const result = JSON.parse(payload);
 					setSessionMetadata(result.metadata);
-					setPreview(result.previewBase64, true, () => publishProjectThumbnail(false));
+					setPreview(result.previewBase64, true, () => {
+						publishProjectThumbnail(false);
+						void loadTopology(state.sessionId);
+					});
 					setStatus(label('ready'));
 				}
 				if (event === 'error') throw new Error('projectOpenFailed');
@@ -1251,6 +1618,8 @@
 	}
 
 	function setTool(tool) {
+		if (state.terrainGesture) cancelTerrainGesture();
+		if (state.iconGesture) cancelIconGesture();
 		state.activeTool = tool;
 		state.boundaryPoints = [];
 		state.linePoints = [];
@@ -1284,7 +1653,10 @@
 
 	function clearOperationQueue() {
 		const queued = state.operationQueue.splice(0);
-		queued.forEach((item) => item.resolve?.(null));
+		queued.forEach((item) => {
+			settleOptimisticCommit(item.optimisticCommit, false);
+			item.resolve?.(null);
+		});
 		notifyEditorIdle();
 		renderHistoryControls();
 	}
@@ -1300,7 +1672,7 @@
 		redo.setAttribute('aria-busy', String(state.editPending));
 	}
 
-	function enqueueEditorOperation(kind, payload, { coalesce = false } = {}) {
+	function enqueueEditorOperation(kind, payload, { coalesce = false, optimisticCommit = null } = {}) {
 		if (!state.sessionId) return Promise.resolve(null);
 		const sessionId = state.sessionId;
 		return new Promise((resolve) => {
@@ -1309,12 +1681,13 @@
 				if (previous?.kind === 'edit' && previous.sessionId === sessionId
 						&& previous.payload.type === payload.type
 						&& previous.payload.historyGroup === payload.historyGroup) {
+					settleOptimisticCommit(previous.optimisticCommit, false);
 					previous.resolve?.(null);
-					state.operationQueue[state.operationQueue.length - 1] = { kind, payload, sessionId, resolve, coalesce };
+					state.operationQueue[state.operationQueue.length - 1] = { kind, payload, sessionId, resolve, coalesce, optimisticCommit };
 					return;
 				}
 			}
-			state.operationQueue.push({ kind, payload, sessionId, resolve, coalesce });
+			state.operationQueue.push({ kind, payload, sessionId, resolve, coalesce, optimisticCommit });
 			void processEditorOperations();
 		});
 	}
@@ -1331,21 +1704,31 @@
 		state.editPending = true;
 		renderHistoryControls();
 		let result = null;
+		let succeeded = false;
 		try {
 			if (item.kind === 'edit') {
+				const requestStartedAt = performance.now();
 				result = await postJson('/api/editor/session/edit', {
 					sessionId: item.sessionId,
 					command: item.payload,
 					returnPreview: true,
 					omitProjectBytes: true
 				});
+				clientLog('PATCH_PIPELINE_LOGGING', 'request:received', {
+					type: item.payload.type,
+					durationMs: Math.round(performance.now() - requestStartedAt),
+					hasFullPreview: Boolean(result.previewBase64),
+					hasPatch: Boolean(result.previewPatchBase64 && result.previewPatch)
+				});
 				if (item.sessionId === state.sessionId) {
 					if (result.metadata) setSessionMetadata(result.metadata);
-					if (result.previewBase64) setPreview(result.previewBase64, false);
-					else if (result.previewPatchBase64 && result.previewPatch) applyPreviewPatch(result.previewPatchBase64, result.previewPatch);
+					if (result.previewBase64) await setPreview(result.previewBase64, false);
+					else if (result.previewPatchBase64 && result.previewPatch) await applyPreviewPatch(result.previewPatchBase64, result.previewPatch);
 					state.dirty = true;
 					setStatus(label('unsaved'));
 				}
+				succeeded = true;
+				settleOptimisticCommit(item.optimisticCommit, true);
 			} else {
 				result = await postJson('/api/editor/session/history', { sessionId: item.sessionId, action: item.payload });
 				if (item.sessionId === state.sessionId) {
@@ -1354,8 +1737,11 @@
 						state.canUndo = Boolean(result.canUndo);
 						state.canRedo = Boolean(result.canRedo);
 					}
-					if (result.previewBase64) setPreview(result.previewBase64, false);
+					if (result.previewBase64) await setPreview(result.previewBase64, false);
 					if (result.changed) {
+						clearOptimisticState();
+						resetTopology();
+						void loadTopology(item.sessionId);
 						state.dirty = true;
 						state.selectedText = null;
 						state.textDragPoint = null;
@@ -1365,10 +1751,13 @@
 						renderOverlay();
 					}
 				}
+				succeeded = true;
 			}
-		} catch {
+		} catch (error) {
+			clientLog('PATCH_PIPELINE_LOGGING', 'operation:error', { type: item.payload?.type || item.kind, error: String(error) });
 			if (item.sessionId === state.sessionId) setStatus(label('genericError'));
 		} finally {
+			if (!succeeded && item.optimisticCommit) settleOptimisticCommit(item.optimisticCommit, false);
 			item.resolve?.(result);
 			state.editPending = false;
 			renderHistoryControls();
@@ -1376,9 +1765,9 @@
 		}
 	}
 
-	function sendEdit(command, coalesce = false) {
+	function sendEdit(command, coalesce = false, options = {}) {
 		const nextCommand = state.historyGroup && !command.historyGroup ? { ...command, historyGroup: state.historyGroup } : command;
-		return enqueueEditorOperation('edit', nextCommand, { coalesce });
+		return enqueueEditorOperation('edit', nextCommand, { coalesce, ...options });
 	}
 
 	function applyHistory(action) {
@@ -1391,8 +1780,182 @@
 		state.historyGroup = `${Date.now()}-${state.historyCounter}`;
 	}
 
-	function terrainAt(point) {
-		return sendEdit({ type: 'terrain.brush', mode: state.terrainMode, x: point.x, y: point.y, radius: state.terrainRadius / 2 }, true);
+	function nextOptimisticToken() {
+		state.optimisticTokenCounter += 1;
+		return `terrain-${Date.now()}-${state.optimisticTokenCounter}`;
+	}
+
+	function addTerrainGestureSample(gesture, point) {
+		if (gesture.points.length >= MAX_TERRAIN_STROKE_POINTS) return;
+		gesture.points.push([point.x, point.y]);
+		gesture.lastPoint = point;
+	}
+
+	function startTerrainGesture(point) {
+		const token = nextOptimisticToken();
+		const optimisticCommit = {
+			kind: 'terrain',
+			token,
+			mode: state.terrainMode,
+			centerIds: new Set()
+		};
+		const gesture = {
+			token,
+			mode: state.terrainMode,
+			radius: state.terrainRadius / 2,
+			points: [],
+			centerIds: optimisticCommit.centerIds,
+			optimisticCommit,
+			lastPoint: null,
+			startedAt: performance.now()
+		};
+		state.terrainOptimisticCommits.set(token, optimisticCommit);
+		state.terrainGesture = gesture;
+		addTerrainGestureSample(gesture, point);
+		clientLog('GESTURE_BATCH_LOGGING', 'terrain:start', { token: gesture.token, mode: gesture.mode, radius: gesture.radius });
+	}
+
+	function appendTerrainGesture(point) {
+		const gesture = state.terrainGesture;
+		if (!gesture) return;
+		const previous = gesture.lastPoint;
+		if (!previous) {
+			addTerrainGestureSample(gesture, point);
+			return;
+		}
+		const distance = Math.hypot(point.x - previous.x, point.y - previous.y);
+		const spacing = Math.max(3, gesture.radius * 0.42);
+		if (distance < spacing) return;
+		const steps = Math.min(Math.ceil(distance / spacing), MAX_TERRAIN_STROKE_POINTS - gesture.points.length);
+		for (let step = 1; step <= steps; step += 1) {
+			const ratio = step / steps;
+			addTerrainGestureSample(gesture, {
+				x: previous.x + (point.x - previous.x) * ratio,
+				y: previous.y + (point.y - previous.y) * ratio
+			});
+		}
+	}
+
+	async function finishTerrainGesture() {
+		const gesture = state.terrainGesture;
+		state.terrainGesture = null;
+		if (!gesture?.points.length) return;
+		const optimisticCommit = gesture.optimisticCommit;
+		clientLog('GESTURE_BATCH_LOGGING', 'terrain:flush', {
+			token: gesture.token,
+			pointCount: gesture.points.length,
+			optimisticCenterCount: gesture.centerIds.size,
+			drawDurationMs: Math.round(performance.now() - gesture.startedAt)
+		});
+		await sendEdit({
+			type: 'terrain.stroke',
+			mode: gesture.mode,
+			radius: gesture.radius,
+			points: gesture.points
+		}, false, { optimisticCommit });
+	}
+
+	function cancelTerrainGesture() {
+		const gesture = state.terrainGesture;
+		state.terrainGesture = null;
+		if (!gesture) return;
+		settleOptimisticCommit(gesture.optimisticCommit, false);
+		clientLog('GESTURE_BATCH_LOGGING', 'terrain:cancel', { token: gesture.token, pointCount: gesture.points.length });
+	}
+
+
+	function iconBrushKind() {
+		if (state.iconMode === 'erase') return 'erase';
+		if (state.selectedAsset?.type === 'trees') return 'trees';
+		return null;
+	}
+
+	function addIconGestureSample(gesture, point) {
+		if (gesture.points.length >= MAX_ICON_STROKE_POINTS) return;
+		gesture.points.push([point.x, point.y]);
+		gesture.lastPoint = point;
+		if (!topologyReady()) return;
+		const polygons = selectTopologyPolygons(point, gesture.radius);
+		polygons.forEach((polygon) => gesture.centerIds.add(polygon.index));
+		addOptimisticPolygons(polygons, gesture.mode, gesture.token);
+	}
+
+	function startIconGesture(point) {
+		const mode = iconBrushKind();
+		if (!mode) return;
+		const gesture = {
+			token: `icon-${Date.now()}-${++state.optimisticTokenCounter}`,
+			mode,
+			radius: state.treeRadius / 2,
+			points: [],
+			centerIds: new Set(),
+			lastPoint: null,
+			startedAt: performance.now(),
+			asset: state.selectedAsset ? { ...state.selectedAsset } : null,
+			density: state.treeDensity / 10
+		};
+		state.iconGesture = gesture;
+		addIconGestureSample(gesture, point);
+		clientLog('GESTURE_BATCH_LOGGING', 'icons:start', { token: gesture.token, mode, radius: gesture.radius });
+	}
+
+	function appendIconGesture(point) {
+		const gesture = state.iconGesture;
+		if (!gesture) return;
+		const previous = gesture.lastPoint;
+		if (!previous) {
+			addIconGestureSample(gesture, point);
+			return;
+		}
+		const distance = Math.hypot(point.x - previous.x, point.y - previous.y);
+		const spacing = Math.max(3, gesture.radius * 0.42);
+		if (distance < spacing) return;
+		const steps = Math.min(Math.ceil(distance / spacing), MAX_ICON_STROKE_POINTS - gesture.points.length);
+		for (let step = 1; step <= steps; step += 1) {
+			const ratio = step / steps;
+			addIconGestureSample(gesture, {
+				x: previous.x + (point.x - previous.x) * ratio,
+				y: previous.y + (point.y - previous.y) * ratio
+			});
+		}
+	}
+
+	async function finishIconGesture() {
+		const gesture = state.iconGesture;
+		state.iconGesture = null;
+		if (!gesture?.points.length) return;
+		const optimisticCommit = {
+			kind: 'icons',
+			token: gesture.token,
+			mode: gesture.mode,
+			centerIds: [...gesture.centerIds]
+		};
+		const command = gesture.mode === 'erase'
+			? { type: 'relief.erase.stroke', radius: gesture.radius, points: gesture.points }
+			: {
+				type: 'trees.stroke',
+				radius: gesture.radius,
+				points: gesture.points,
+				artPack: gesture.asset?.artPack,
+				treeType: gesture.asset?.group,
+				density: gesture.density
+			};
+		clientLog('GESTURE_BATCH_LOGGING', 'icons:flush', {
+			token: gesture.token,
+			mode: gesture.mode,
+			pointCount: gesture.points.length,
+			optimisticCenterCount: gesture.centerIds.size,
+			drawDurationMs: Math.round(performance.now() - gesture.startedAt)
+		});
+		await sendEdit(command, false, { optimisticCommit });
+	}
+
+	function cancelIconGesture() {
+		const gesture = state.iconGesture;
+		state.iconGesture = null;
+		if (!gesture) return;
+		settleOptimisticCommit({ kind: 'icons', token: gesture.token, centerIds: [...gesture.centerIds], mode: gesture.mode }, false);
+		clientLog('GESTURE_BATCH_LOGGING', 'icons:cancel', { token: gesture.token, pointCount: gesture.points.length });
 	}
 
 	async function finishBoundary() {
@@ -1656,8 +2219,13 @@
 					setSessionMetadata(result.metadata);
 					state.historyGroup = null;
 					clearOperationQueue();
+					resetTopology();
+					clearOptimisticState();
 					state.hasFit = false;
-					setPreview(result.previewBase64, true, () => publishProjectThumbnail(true));
+					setPreview(result.previewBase64, true, () => {
+						publishProjectThumbnail(true);
+						void loadTopology(state.sessionId);
+					});
 					state.dirty = true;
 					setStatus(label('unsaved'));
 				}
@@ -1865,8 +2433,8 @@
 		if (event.key === 'Escape') { event.preventDefault(); cancelInlineText(); canvas.focus({ preventScroll: true }); }
 	};
 	inlineText.onblur = () => void commitInlineText();
-	byId('iconPlace').onclick = () => { state.iconMode = 'place'; byId('iconPlace').classList.add('active'); byId('iconErase').classList.remove('active'); byId('treeRadiusField').hidden = state.selectedAsset?.type !== 'trees'; };
-	byId('iconErase').onclick = () => { state.iconMode = 'erase'; byId('iconErase').classList.add('active'); byId('iconPlace').classList.remove('active'); byId('treeRadiusField').hidden = false; if (state.cursorPoint) updateBrushFeedback(state.cursorPoint); };
+	byId('iconPlace').onclick = () => { if (state.iconGesture) cancelIconGesture(); state.iconMode = 'place'; byId('iconPlace').classList.add('active'); byId('iconErase').classList.remove('active'); byId('treeRadiusField').hidden = state.selectedAsset?.type !== 'trees'; };
+	byId('iconErase').onclick = () => { if (state.iconGesture) cancelIconGesture(); state.iconMode = 'erase'; byId('iconErase').classList.add('active'); byId('iconPlace').classList.remove('active'); byId('treeRadiusField').hidden = false; if (state.cursorPoint) updateBrushFeedback(state.cursorPoint); };
 	byId('treeDensity').oninput = (event) => { state.treeDensity = Number(event.target.value); byId('treeDensityValue').value = String(state.treeDensity); };
 	byId('treeRadius').oninput = (event) => { state.treeRadius = Number(event.target.value); byId('treeRadiusValue').value = String(state.treeRadius); if (state.cursorPoint) updateBrushFeedback(state.cursorPoint); };
 
@@ -1885,8 +2453,8 @@
 		const point = mapPoint(event);
 		if (!point) return;
 		beginHistoryGesture();
+		if (state.activeTool === 'terrain') { state.drawing = true; startTerrainGesture(point); }
 		updateBrushFeedback(point);
-		if (state.activeTool === 'terrain') { state.drawing = true; void terrainAt(point); }
 		if (state.activeTool === 'provinces') {
 			if (state.provinceMode === 'boundaryDraw' || state.provinceMode === 'boundaryErase' || state.provinceMode === 'lasso') {
 				window.clearTimeout(pathPreviewTimer);
@@ -1919,7 +2487,11 @@
 			}
 			void pickText(point);
 		}
-		if (state.activeTool === 'icons') { state.drawing = state.iconMode === 'erase' || state.selectedAsset?.type === 'trees'; void iconAt(point); }
+		if (state.activeTool === 'icons') {
+			state.drawing = Boolean(iconBrushKind());
+			if (state.drawing) startIconGesture(point);
+			else void iconAt(point);
+		}
 	});
 
 	canvas.addEventListener('pointermove', (event) => {
@@ -1932,7 +2504,7 @@
 		const point = mapPoint(event);
 		if (!point) return;
 		updateBrushFeedback(point);
-		if (state.activeTool === 'terrain' && state.drawing) void terrainAt(point);
+		if (state.activeTool === 'terrain' && state.drawing) appendTerrainGesture(point);
 		if (state.activeTool === 'provinces' && state.drawing) {
 			const previous = state.boundaryPoints.at(-1);
 			if (!previous || Math.hypot(point.x - previous.x, point.y - previous.y) >= 8) {
@@ -1949,10 +2521,13 @@
 			if (!previous || Math.hypot(point.x - previous.x, point.y - previous.y) >= 8) { state.linePoints.push(point); schedulePathPreview([...state.linePoints], `${state.lineType}.${state.lineMode}`, state.lineRadius); }
 		}
 		if (state.activeTool === 'text' && state.draggingText) { state.textDragPoint = point; renderOverlay(); }
-		if (state.activeTool === 'icons' && state.drawing && (state.iconMode === 'erase' || state.selectedAsset?.type === 'trees')) void iconAt(point);
+		if (state.activeTool === 'icons' && state.drawing && iconBrushKind()) appendIconGesture(point);
 	});
 
 	async function finishPointer() {
+		const terrainFinish = state.activeTool === 'terrain' && state.drawing ? finishTerrainGesture() : null;
+		const iconFinish = state.activeTool === 'icons' && state.drawing ? finishIconGesture() : null;
+		if (state.activeTool === 'terrain' || state.activeTool === 'icons') state.drawing = false;
 		if (state.activeTool === 'provinces' && state.drawing) {
 			if (state.provinceMode === 'lasso') await finishIslandLasso();
 			else await finishBoundary();
@@ -1969,6 +2544,8 @@
 		state.panning = false;
 		state.historyGroup = null;
 		canvas.classList.remove('is-panning');
+		if (terrainFinish) await terrainFinish;
+		if (iconFinish) await iconFinish;
 	}
 	canvas.addEventListener('pointerup', () => void finishPointer());
 	canvas.addEventListener('pointercancel', () => void finishPointer());
