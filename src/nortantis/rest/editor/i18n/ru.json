@@ -155,5 +155,7 @@
 		"River": "Река"
 	},
 	"switchToLight": "Включить светлую тему",
-	"switchToDark": "Включить тёмную тему"
+	"switchToDark": "Включить тёмную тему",
+	"loadingScreenAria": "Загрузка проекта региональной карты",
+	"loadingProgressLabel": "Прогресс подготовки региональной карты"
 }

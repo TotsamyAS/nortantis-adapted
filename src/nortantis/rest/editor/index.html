@@ -147,21 +147,31 @@
 					<strong data-label="emptyWorkspaceTitle"></strong
 					><span data-label="emptyWorkspaceText"></span>
 				</div>
-				<div id="loading" class="canvas-loading" hidden>
-					<div class="loading-card">
-						<strong id="loadingTitle"></strong>
-						<p id="loadingText" class="muted"></p>
-						<div
-							id="loadingProgress"
-							class="generation-progress"
-							role="progressbar"
-							aria-valuemin="0"
-							aria-valuemax="100"
-							aria-valuenow="0"
-						>
-							<span></span>
-						</div>
+				<div
+					id="loading"
+					class="app-image-loading-screen"
+					role="status"
+					aria-live="polite"
+					data-label-aria="loadingScreenAria"
+					hidden
+				>
+					<div class="app-image-loading-stage" aria-hidden="true">
+						<span class="app-image-loading-spark" style="--spark-index: 0"></span>
+						<span class="app-image-loading-spark" style="--spark-index: 1"></span>
+						<span class="app-image-loading-spark" style="--spark-index: 2"></span>
+						<span class="app-image-loading-spark" style="--spark-index: 3"></span>
+						<span class="app-image-loading-spark" style="--spark-index: 4"></span>
+						<span class="app-image-loading-spark" style="--spark-index: 5"></span>
+						<span class="app-image-loading-spark" style="--spark-index: 6"></span>
+						<span class="app-image-loading-spark" style="--spark-index: 7"></span>
+						<img src="/editor/loadscreen_small.png" alt="" width="240" height="240" decoding="async" />
 					</div>
+					<div class="app-image-loading-progress-row">
+						<progress id="loadingProgress" max="100" value="0" data-label-aria="loadingProgressLabel"></progress>
+						<output id="loadingProgressValue">0%</output>
+					</div>
+					<strong id="loadingTitle" class="app-image-loading-title"></strong>
+					<span id="loadingText" class="app-image-loading-copy"></span>
 				</div>
 				<div class="canvas-controls" role="group" data-label-aria="viewControls">
 					<button id="zoomOut" class="canvas-control" type="button" data-tooltip="" aria-label="" disabled>

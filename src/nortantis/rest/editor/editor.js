@@ -91,6 +91,9 @@
 		renameProjectCandidate: null,
 		lastHostStatus: '',
 		loadingProgress: 0,
+		loadingStartedAt: 0,
+		loadingCycle: 0,
+		loadingHideTimer: 0,
 		exportPreparing: false,
 		exportHostStarted: false,
 		workspaceRequestId: 0
@@ -674,6 +677,9 @@
 	}
 
 	function showLoading(title, text, progress = 0) {
+		window.clearTimeout(state.loadingHideTimer);
+		state.loadingCycle += 1;
+		state.loadingStartedAt = performance.now();
 		byId('loadingTitle').textContent = title;
 		byId('loadingText').textContent = text || '';
 		state.loadingProgress = 0;
@@ -682,15 +688,21 @@
 	}
 
 	function hideLoading() {
-		loading.hidden = true;
+		const cycle = state.loadingCycle;
+		setLoadingProgress(100);
+		const minimumVisible = Math.max(0, 420 - (performance.now() - state.loadingStartedAt));
+		window.clearTimeout(state.loadingHideTimer);
+		state.loadingHideTimer = window.setTimeout(() => {
+			if (cycle === state.loadingCycle) loading.hidden = true;
+		}, Math.max(180, minimumVisible));
 	}
 
 	function setLoadingProgress(percent) {
 		const value = Math.max(state.loadingProgress, Math.max(0, Math.min(100, Math.round(percent))));
 		state.loadingProgress = value;
 		const progress = byId('loadingProgress');
-		progress.setAttribute('aria-valuenow', String(value));
-		progress.querySelector('span').style.width = `${value}%`;
+		progress.value = value;
+		byId('loadingProgressValue').textContent = `${value}%`;
 	}
 
 	function formatBytes(bytes) {
@@ -1536,6 +1548,15 @@
 		emptyWorkspace.hidden = true;
 		renderHostState();
 		showLoading(label('loadingProject'), label('opening'), 8);
+		let previewReady = Promise.resolve();
+		let loadingFinished = false;
+		const finishLoading = () => {
+			if (loadingFinished) return;
+			loadingFinished = true;
+			void previewReady.finally(() => {
+				if (workspaceRequestId === state.workspaceRequestId) hideLoading();
+			});
+		};
 		try {
 			const response = await fetch('/api/editor/session/open-stream', {
 				method: 'POST',
@@ -1553,18 +1574,23 @@
 				if (event === 'result') {
 					const result = JSON.parse(payload);
 					setSessionMetadata(result.metadata);
-					setPreview(result.previewBase64, true, () => {
+					previewReady = setPreview(result.previewBase64, true, () => {
 						publishProjectThumbnail(false);
 						void loadTopology(state.sessionId);
 					});
 					setStatus(label('ready'));
 				}
+				if (event === 'done') {
+					finishLoading();
+					return false;
+				}
 				if (event === 'error') throw new Error('projectOpenFailed');
+				return true;
 			});
 		} catch {
 			if (workspaceRequestId === state.workspaceRequestId) setStatus(label('genericError'));
 		} finally {
-			if (workspaceRequestId === state.workspaceRequestId) hideLoading();
+			finishLoading();
 		}
 	}
 
@@ -2200,6 +2226,15 @@
 		const regionCount = useCustomRegionCount ? Number(regionCountInput.value) : null;
 		byId('generationDialog').close();
 		showLoading(label('generating'), label('phaseStarting'), 1);
+		let previewReady = Promise.resolve();
+		let loadingFinished = false;
+		const finishLoading = () => {
+			if (loadingFinished) return;
+			loadingFinished = true;
+			void previewReady.finally(() => {
+				if (workspaceRequestId === state.workspaceRequestId) hideLoading();
+			});
+		};
 		try {
 			const response = await fetch('/api/editor/session/generate-stream', {
 				method: 'POST',
@@ -2222,19 +2257,24 @@
 					resetTopology();
 					clearOptimisticState();
 					state.hasFit = false;
-					setPreview(result.previewBase64, true, () => {
+					previewReady = setPreview(result.previewBase64, true, () => {
 						publishProjectThumbnail(true);
 						void loadTopology(state.sessionId);
 					});
 					state.dirty = true;
 					setStatus(label('unsaved'));
 				}
+				if (event === 'done') {
+					finishLoading();
+					return false;
+				}
 				if (event === 'error') throw new Error('generationFailed');
+				return true;
 			});
 		} catch {
 			if (workspaceRequestId === state.workspaceRequestId) setStatus(label('genericError'));
 		} finally {
-			if (workspaceRequestId === state.workspaceRequestId) hideLoading();
+			finishLoading();
 		}
 	}
 
@@ -2242,22 +2282,29 @@
 		const reader = stream.getReader();
 		const decoder = new TextDecoder();
 		let buffer = '';
-		while (true) {
-			const { done, value } = await reader.read();
-			buffer += decoder.decode(value || new Uint8Array(), { stream: !done });
-			let boundary;
-			while ((boundary = buffer.indexOf('\n\n')) >= 0) {
-				const block = buffer.slice(0, boundary);
-				buffer = buffer.slice(boundary + 2);
-				let event = 'message';
-				const data = [];
-				block.split(/\r?\n/).forEach((line) => {
-					if (line.startsWith('event:')) event = line.slice(6).trim();
-					if (line.startsWith('data:')) data.push(line.slice(5).trimStart());
-				});
-				if (data.length) onEvent(event, data.join('\n'));
+		try {
+			while (true) {
+				const { done, value } = await reader.read();
+				buffer += decoder.decode(value || new Uint8Array(), { stream: !done });
+				let boundary;
+				while ((boundary = buffer.indexOf('\n\n')) >= 0) {
+					const block = buffer.slice(0, boundary);
+					buffer = buffer.slice(boundary + 2);
+					let event = 'message';
+					const data = [];
+					block.split(/\r?\n/).forEach((line) => {
+						if (line.startsWith('event:')) event = line.slice(6).trim();
+						if (line.startsWith('data:')) data.push(line.slice(5).trimStart());
+					});
+					if (data.length && onEvent(event, data.join('\n')) === false) {
+						await reader.cancel();
+						return;
+					}
+				}
+				if (done) break;
 			}
-			if (done) break;
+		} finally {
+			reader.releaseLock();
 		}
 	}
 

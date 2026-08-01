@@ -153,6 +153,11 @@ public class NortantisRestServer
 			resource = "/nortantis/rest/editor/editor.js";
 			contentType = "text/javascript; charset=utf-8";
 		}
+		else if ("/editor/loadscreen_small.png".equals(path))
+		{
+			resource = "/nortantis/rest/editor/loadscreen_small.png";
+			contentType = "image/png";
+		}
 		else if (path.matches("^/editor/i18n/[a-z]{2}(?:-[a-z0-9]{2,8})*\\.json$"))
 		{
 			resource = "/nortantis/rest/editor" + path.substring("/editor".length());
