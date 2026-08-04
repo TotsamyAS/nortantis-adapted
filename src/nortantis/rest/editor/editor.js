@@ -25,7 +25,7 @@
 	const state = {
 		labels: EMPTY_LABELS,
 		locale: '',
-		host: { projects: [], selectedProjectId: null, storage: null, loading: false, saving: false, exporting: false, statusCode: '', errorCode: '', sourceCodeURL: '', backUrl: '/hub' },
+		host: { projects: [], selectedProjectId: null, storage: null, loading: false, saving: false, exporting: false, statusCode: '', errorCode: '', sourceCodeURL: '', supportEmail: '', backUrl: '/hub' },
 		sessionId: null,
 		projectName: '',
 		metadata: null,
@@ -210,7 +210,7 @@
 		document.querySelectorAll('[data-label]').forEach((element) => { element.textContent = label(element.dataset.label); });
 		document.querySelectorAll('[data-label-placeholder]').forEach((element) => { element.placeholder = label(element.dataset.labelPlaceholder); });
 		document.querySelectorAll('[data-label-aria]').forEach((element) => { element.setAttribute('aria-label', label(element.dataset.labelAria)); });
-		const toolLabels = { projects: 'projects', generation: 'generation', terrain: 'terrain', provinces: 'provinces', lines: 'lines', text: 'text', icons: 'icons', about: 'about' };
+		const toolLabels = { projects: 'projects', generation: 'generation', terrain: 'terrain', provinces: 'provinces', lines: 'lines', text: 'text', icons: 'icons', support: 'support', about: 'about' };
 		document.querySelectorAll('[data-tool-button]').forEach((button) => {
 			const text = label(toolLabels[button.dataset.toolButton]);
 			button.dataset.tooltip = text;
@@ -746,6 +746,15 @@
 		}
 		renderProjects();
 		if (host.sourceCodeURL) byId('forkLink').href = host.sourceCodeURL;
+		const supportEmail = typeof host.supportEmail === 'string' ? host.supportEmail.trim() : '';
+		const supportLink = byId('supportEmailLink');
+		const supportEmailText = byId('supportEmailText');
+		if (supportLink && supportEmailText) {
+			supportLink.hidden = !supportEmail;
+			supportLink.href = supportEmail ? `mailto:${supportEmail}` : '#';
+			supportLink.setAttribute('aria-label', label('supportContactAria', { email: supportEmail }));
+			supportEmailText.textContent = supportEmail;
+		}
 		byId('backLink').href = '#';
 	}
 
