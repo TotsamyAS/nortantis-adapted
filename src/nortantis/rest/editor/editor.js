@@ -4,6 +4,7 @@
 	const FALLBACK_LOCALE = 'ru';
 	const THEME_STORAGE_KEY = 'dungeon-overlord-theme';
 	const EMPTY_LABELS = { phases: {}, textTypes: {}, statuses: {}, errors: {} };
+	const ALWAYS_AVAILABLE_TOOLS = new Set(['projects', 'support', 'about']);
 	const REGION_COLORS = [
 		'#8f3b3b', '#b85c4a', '#c47a3a', '#b9945d',
 		'#d0a85c', '#8a8f4a', '#4f7a55', '#3e7a70',
@@ -85,6 +86,7 @@
 		historyCounter: 0,
 		dirty: false,
 		generationBlank: false,
+		allowNextProjectOpen: false,
 		previewVersion: 0,
 		projectPreviewData: {},
 		deleteProjectCandidate: null,
@@ -714,7 +716,7 @@
 
 	function renderHostState() {
 		const host = state.host;
-		byId('projectTitle').textContent = state.projectName || host.projects.find((project) => project.id === host.selectedProjectId)?.name || label('editorTitle');
+		byId('projectTitle').textContent = state.projectName || label('editorTitle');
 		const hostError = host.errorCode ? state.labels.errors[host.errorCode] || label('genericError') : '';
 		const hostStatus = host.statusCode ? state.labels.statuses[host.statusCode] || '' : '';
 		if (!host.statusCode) state.lastHostStatus = '';
@@ -725,7 +727,12 @@
 		setStatus(hostError || hostStatus || (host.saving ? label('save') : host.exporting ? label('export') : state.dirty ? label('unsaved') : state.sessionId ? label('ready') : ''));
 		renderHistoryControls();
 		renderViewControls();
-		byId('saveProject').disabled = !state.sessionId || host.saving;
+		const hasActiveProject = Boolean(state.sessionId);
+		byId('saveProject').disabled = !hasActiveProject || host.saving;
+		document.querySelectorAll('[data-tool-button]').forEach((button) => {
+			button.disabled = !hasActiveProject && !ALWAYS_AVAILABLE_TOOLS.has(button.dataset.toolButton);
+		});
+		if (!hasActiveProject && !ALWAYS_AVAILABLE_TOOLS.has(state.activeTool)) setTool('projects');
 		const exportButton = byId('exportProject');
 		const exportBusy = state.exportPreparing || host.exporting;
 		exportButton.disabled = !state.sessionId || exportBusy;
@@ -770,7 +777,7 @@
 		}
 		state.host.projects.forEach((project) => {
 			const card = document.createElement('article');
-			card.className = `project-card${project.id === state.host.selectedProjectId ? ' active' : ''}`;
+			card.className = `project-card${project.id === state.sessionId ? ' active' : ''}`;
 			const main = document.createElement('button');
 			main.type = 'button';
 			main.className = 'project-main';
@@ -803,7 +810,10 @@
 			size.textContent = formatBytes(project.size);
 			details.append(name, size);
 			main.append(preview, details);
-			main.onclick = () => postParent('nortantis:project-open', { projectId: project.id });
+			main.onclick = () => {
+				state.allowNextProjectOpen = true;
+				postParent('nortantis:project-open', { projectId: project.id });
+			};
 			const rename = document.createElement('button');
 			rename.type = 'button';
 			rename.className = 'ui-button icon-only project-rename';
@@ -1653,6 +1663,7 @@
 	}
 
 	function setTool(tool) {
+		if (!state.sessionId && !ALWAYS_AVAILABLE_TOOLS.has(tool)) return;
 		if (state.terrainGesture) cancelTerrainGesture();
 		if (state.iconGesture) cancelIconGesture();
 		state.activeTool = tool;
@@ -2332,6 +2343,7 @@
 	byId('createProjectForm').onsubmit = (event) => {
 		event.preventDefault();
 		const name = byId('newProjectName').value.trim() || label('defaultProjectName');
+		state.allowNextProjectOpen = true;
 		postParent('nortantis:project-create', { name });
 		byId('newProjectName').value = '';
 	};
@@ -2700,7 +2712,10 @@
 				else if (!state.host.projects.length) emptyWorkspace.hidden = false;
 			});
 		}
-		if (event.data.type === 'nortantis:open') void openProject(event.data);
+		if (event.data.type === 'nortantis:open' && state.allowNextProjectOpen) {
+			state.allowNextProjectOpen = false;
+			void openProject(event.data);
+		}
 	});
 
 	applyTheme(readStoredTheme(), { persist: false });
