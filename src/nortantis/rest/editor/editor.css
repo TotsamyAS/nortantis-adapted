@@ -1058,7 +1058,7 @@ input[type='range']::-moz-range-thumb {
 }
 .project-card {
 	display: grid;
-	grid-template-columns: minmax(0, 1fr) auto auto;
+	grid-template-columns: minmax(0, 1fr) auto auto auto;
 	gap: 8px;
 	align-items: center;
 	padding: 10px;
@@ -1125,6 +1125,7 @@ input[type='range']::-moz-range-thumb {
 .project-main:hover {
 	color: var(--gold);
 }
+.project-print,
 .project-rename,
 .project-delete {
 	align-self: center;
@@ -1139,6 +1140,7 @@ input[type='range']::-moz-range-thumb {
 	padding: 0;
 	border-radius: 50%;
 }
+.project-print svg,
 .project-rename svg,
 .project-delete svg {
 	width: 16px;

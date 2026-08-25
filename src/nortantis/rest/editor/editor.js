@@ -814,6 +814,13 @@
 				state.allowNextProjectOpen = true;
 				postParent('nortantis:project-open', { projectId: project.id });
 			};
+			const print = document.createElement('button');
+			print.type = 'button';
+			print.className = 'ui-button icon-only project-print';
+			print.innerHTML = iconUse('printer');
+			print.dataset.tooltip = label('printProject');
+			print.setAttribute('aria-label', `${label('printProject')}: ${project.name}`);
+			print.onclick = () => void requestProjectPrint(project);
 			const rename = document.createElement('button');
 			rename.type = 'button';
 			rename.className = 'ui-button icon-only project-rename';
@@ -826,7 +833,7 @@
 			remove.innerHTML = iconUse('trash');
 			remove.setAttribute('aria-label', `${label('deleteProject')}: ${project.name}`);
 			remove.onclick = () => openDeleteProjectDialog(project);
-			card.append(main, rename, remove);
+			card.append(main, print, rename, remove);
 			container.append(card);
 		});
 	}
@@ -1658,6 +1665,30 @@
 			state.exportPreparing = false;
 			state.exportHostStarted = false;
 			renderHostState();
+			if (state.sessionId === sessionId) setStatus(label('genericError'));
+		}
+	}
+
+	async function requestProjectPrint(project) {
+		if (project.id !== state.sessionId) {
+			postParent('nortantis:print', { projectId: project.id, name: project.name });
+			return;
+		}
+		const sessionId = state.sessionId;
+		const currentOperationId = operationId('save');
+		try {
+			const projectBase64 = await currentProject(currentOperationId, sessionId);
+			await previewPatchQueue;
+			if (state.sessionId !== sessionId) throw new Error('Editor session changed');
+			const previewBase64 = createProjectThumbnailBase64();
+			postParent('nortantis:print', {
+				operationId: currentOperationId,
+				projectId: sessionId,
+				name: project.name,
+				projectBase64,
+				previewBase64
+			});
+		} catch {
 			if (state.sessionId === sessionId) setStatus(label('genericError'));
 		}
 	}
