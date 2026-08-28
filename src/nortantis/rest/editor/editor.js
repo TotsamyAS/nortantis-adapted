@@ -6,16 +6,40 @@
 	const EMPTY_LABELS = { phases: {}, textTypes: {}, statuses: {}, errors: {} };
 	const ALWAYS_AVAILABLE_TOOLS = new Set(['projects', 'support', 'about']);
 	const REGION_COLORS = [
-		'#8f3b3b', '#b85c4a', '#c47a3a', '#b9945d',
-		'#d0a85c', '#8a8f4a', '#4f7a55', '#3e7a70',
-		'#3f6f8f', '#4d5e91', '#65558f', '#80558a',
-		'#99586e', '#7a5a48', '#6e6e62', '#a88b72'
+		'#8f3b3b',
+		'#b85c4a',
+		'#c47a3a',
+		'#b9945d',
+		'#d0a85c',
+		'#8a8f4a',
+		'#4f7a55',
+		'#3e7a70',
+		'#3f6f8f',
+		'#4d5e91',
+		'#65558f',
+		'#80558a',
+		'#99586e',
+		'#7a5a48',
+		'#6e6e62',
+		'#a88b72'
 	];
 	const FALLBACK_TEXT_STYLES = {
 		Title: { fontFamily: 'Georgia', size: 54, weight: 700, italic: false, boldBackground: true },
 		Region: { fontFamily: 'Georgia', size: 38, weight: 700, italic: false, boldBackground: true },
-		Mountain_range: { fontFamily: 'Georgia', size: 32, weight: 400, italic: true, boldBackground: false },
-		Other_mountains: { fontFamily: 'Georgia', size: 24, weight: 400, italic: true, boldBackground: false },
+		Mountain_range: {
+			fontFamily: 'Georgia',
+			size: 32,
+			weight: 400,
+			italic: true,
+			boldBackground: false
+		},
+		Other_mountains: {
+			fontFamily: 'Georgia',
+			size: 24,
+			weight: 400,
+			italic: true,
+			boldBackground: false
+		},
 		City: { fontFamily: 'Georgia', size: 22, weight: 700, italic: false, boldBackground: false },
 		Lake: { fontFamily: 'Georgia', size: 22, weight: 400, italic: true, boldBackground: false },
 		River: { fontFamily: 'Georgia', size: 22, weight: 400, italic: true, boldBackground: false }
@@ -26,7 +50,19 @@
 	const state = {
 		labels: EMPTY_LABELS,
 		locale: '',
-		host: { projects: [], selectedProjectId: null, storage: null, loading: false, saving: false, exporting: false, statusCode: '', errorCode: '', sourceCodeURL: '', supportEmail: '', backUrl: '/hub' },
+		host: {
+			projects: [],
+			selectedProjectId: null,
+			storage: null,
+			loading: false,
+			saving: false,
+			exporting: false,
+			statusCode: '',
+			errorCode: '',
+			sourceCodeURL: '',
+			supportEmail: '',
+			backUrl: '/hub'
+		},
 		sessionId: null,
 		projectName: '',
 		metadata: null,
@@ -196,7 +232,10 @@
 
 	function label(key, params = {}) {
 		const value = typeof state.labels[key] === 'string' ? state.labels[key] : '';
-		return Object.entries(params).reduce((text, [name, replacement]) => text.replaceAll(`{${name}}`, String(replacement)), value);
+		return Object.entries(params).reduce(
+			(text, [name, replacement]) => text.replaceAll(`{${name}}`, String(replacement)),
+			value
+		);
 	}
 
 	function setLabels(labels) {
@@ -209,10 +248,26 @@
 			errors: { ...(labels?.errors || {}) }
 		};
 		document.title = label('documentTitle');
-		document.querySelectorAll('[data-label]').forEach((element) => { element.textContent = label(element.dataset.label); });
-		document.querySelectorAll('[data-label-placeholder]').forEach((element) => { element.placeholder = label(element.dataset.labelPlaceholder); });
-		document.querySelectorAll('[data-label-aria]').forEach((element) => { element.setAttribute('aria-label', label(element.dataset.labelAria)); });
-		const toolLabels = { projects: 'projects', generation: 'generation', terrain: 'terrain', provinces: 'provinces', lines: 'lines', text: 'text', icons: 'icons', support: 'support', about: 'about' };
+		document.querySelectorAll('[data-label]').forEach((element) => {
+			element.textContent = label(element.dataset.label);
+		});
+		document.querySelectorAll('[data-label-placeholder]').forEach((element) => {
+			element.placeholder = label(element.dataset.labelPlaceholder);
+		});
+		document.querySelectorAll('[data-label-aria]').forEach((element) => {
+			element.setAttribute('aria-label', label(element.dataset.labelAria));
+		});
+		const toolLabels = {
+			projects: 'projects',
+			generation: 'generation',
+			terrain: 'terrain',
+			provinces: 'provinces',
+			lines: 'lines',
+			text: 'text',
+			icons: 'icons',
+			support: 'support',
+			about: 'about'
+		};
 		document.querySelectorAll('[data-tool-button]').forEach((button) => {
 			const text = label(toolLabels[button.dataset.toolButton]);
 			button.dataset.tooltip = text;
@@ -224,7 +279,13 @@
 		byId('exportProject').setAttribute('aria-label', label('export'));
 		byId('backLink').dataset.tooltip = label('back');
 		byId('backLink').setAttribute('aria-label', label('back'));
-		[['undoEdit', 'undo'], ['redoEdit', 'redo'], ['zoomOut', 'zoomOut'], ['fitMap', 'fitMap'], ['zoomIn', 'zoomIn']].forEach(([id, key]) => {
+		[
+			['undoEdit', 'undo'],
+			['redoEdit', 'redo'],
+			['zoomOut', 'zoomOut'],
+			['fitMap', 'fitMap'],
+			['zoomIn', 'zoomIn']
+		].forEach(([id, key]) => {
 			const control = byId(id);
 			if (!control) return;
 			control.dataset.tooltip = label(key);
@@ -298,7 +359,13 @@
 		else if (h < 240) [red, green, blue] = [0, x, chroma];
 		else if (h < 300) [red, green, blue] = [x, 0, chroma];
 		else [red, green, blue] = [chroma, 0, x];
-		return `#${[red, green, blue].map((component) => Math.round((component + m) * 255).toString(16).padStart(2, '0')).join('')}`;
+		return `#${[red, green, blue]
+			.map((component) =>
+				Math.round((component + m) * 255)
+					.toString(16)
+					.padStart(2, '0')
+			)
+			.join('')}`;
 	}
 
 	function renderRegionColorControls() {
@@ -362,15 +429,26 @@
 		byId('regionColorHex').value = normalized.toUpperCase();
 		byId('regionColorValue').textContent = normalized.toUpperCase();
 		byId('regionColorSwatch').style.setProperty('--picker-color', normalized);
-		document.querySelectorAll('[data-region-color]').forEach((button) => button.classList.toggle('active', button.dataset.regionColor === normalized));
+		document
+			.querySelectorAll('[data-region-color]')
+			.forEach((button) =>
+				button.classList.toggle('active', button.dataset.regionColor === normalized)
+			);
 		renderRegionColorControls();
 	}
 
-	function setRegionColorFromHsv({ h = state.regionHue, s = state.regionSaturation, v = state.regionBrightness }) {
+	function setRegionColorFromHsv({
+		h = state.regionHue,
+		s = state.regionSaturation,
+		v = state.regionBrightness
+	}) {
 		state.regionHue = clampRegionColorValue(h, 0, 360);
 		state.regionSaturation = clampRegionColorValue(s, 0, 100);
 		state.regionBrightness = clampRegionColorValue(v, 0, 100);
-		setRegionColor(regionHsvToHex(state.regionHue, state.regionSaturation, state.regionBrightness), { preserveHsv: true });
+		setRegionColor(
+			regionHsvToHex(state.regionHue, state.regionSaturation, state.regionBrightness),
+			{ preserveHsv: true }
+		);
 	}
 
 	function updateRegionColorSurfaceFromPointer(event) {
@@ -407,13 +485,17 @@
 	}
 
 	function normalizeLocale(value) {
-		const locale = String(value || FALLBACK_LOCALE).trim().toLowerCase();
+		const locale = String(value || FALLBACK_LOCALE)
+			.trim()
+			.toLowerCase();
 		return /^[a-z]{2}(?:-[a-z0-9]{2,8})*$/.test(locale) ? locale : FALLBACK_LOCALE;
 	}
 
 	async function loadDictionary(locale) {
 		if (dictionaryCache.has(locale)) return dictionaryCache.get(locale);
-		const request = fetch(`/editor/i18n/${encodeURIComponent(locale)}.json`, { cache: 'no-store' }).then((response) => {
+		const request = fetch(`/editor/i18n/${encodeURIComponent(locale)}.json`, {
+			cache: 'no-store'
+		}).then((response) => {
 			if (!response.ok) throw new Error('dictionaryUnavailable');
 			return response.json();
 		});
@@ -451,7 +533,10 @@
 	}
 
 	function cssFontFamily(name) {
-		const family = String(name || 'Georgia').replace(/["\\]/g, '').trim() || 'Georgia';
+		const family =
+			String(name || 'Georgia')
+				.replace(/["\\]/g, '')
+				.trim() || 'Georgia';
 		return `"${family}", "Palatino Linotype", "Book Antiqua", Georgia, serif`;
 	}
 
@@ -482,15 +567,27 @@
 		if (!element) return;
 		const style = textStyleFor(type);
 		const outline = rgbaWithAlpha(style.boldBackgroundColor, 0.92);
-		element.style.setProperty('--text-style-family', cssFontFamily(style.fontName || style.fontFamily));
+		element.style.setProperty(
+			'--text-style-family',
+			cssFontFamily(style.fontName || style.fontFamily)
+		);
 		element.style.setProperty('--text-style-size', `${previewFontSize(type)}px`);
-		element.style.setProperty('--text-style-weight', String(Number(style.weight) >= 600 ? 700 : 400));
+		element.style.setProperty(
+			'--text-style-weight',
+			String(Number(style.weight) >= 600 ? 700 : 400)
+		);
 		element.style.setProperty('--text-style-font-style', style.italic ? 'italic' : 'normal');
 		element.style.setProperty('--text-style-color', style.color || 'var(--text)');
-		element.style.setProperty('--text-style-spacing', type === 'Title' ? '0.035em' : type === 'Region' ? '0.02em' : 'normal');
-		element.style.setProperty('--text-style-shadow', style.boldBackground
-			? `-1px -1px 0 ${outline}, 1px -1px 0 ${outline}, -1px 1px 0 ${outline}, 1px 1px 0 ${outline}, 0 2px 5px rgba(0, 0, 0, 0.38)`
-			: '0 1px 3px rgba(0, 0, 0, 0.5)');
+		element.style.setProperty(
+			'--text-style-spacing',
+			type === 'Title' ? '0.035em' : type === 'Region' ? '0.02em' : 'normal'
+		);
+		element.style.setProperty(
+			'--text-style-shadow',
+			style.boldBackground
+				? `-1px -1px 0 ${outline}, 1px -1px 0 ${outline}, -1px 1px 0 ${outline}, 1px 1px 0 ${outline}, 0 2px 5px rgba(0, 0, 0, 0.38)`
+				: '0 1px 3px rgba(0, 0, 0, 0.5)'
+		);
 	}
 
 	function textStyleMeta(type) {
@@ -520,7 +617,8 @@
 		const availableBelow = Math.max(0, panelBounds.bottom - triggerBounds.bottom - edge - gap);
 		const availableAbove = Math.max(0, triggerBounds.top - panelBounds.top - edge - gap);
 		const desiredHeight = Math.min(430, menu.scrollHeight || 430);
-		const placeTop = availableBelow < Math.min(300, desiredHeight) && availableAbove > availableBelow;
+		const placeTop =
+			availableBelow < Math.min(300, desiredHeight) && availableAbove > availableBelow;
 		const availableHeight = placeTop ? availableAbove : availableBelow;
 		const left = Math.max(edge, triggerBounds.left - panelBounds.left);
 		const width = Math.max(0, Math.min(triggerBounds.width, panelBounds.width - left - edge));
@@ -563,7 +661,9 @@
 		trigger.setAttribute('aria-expanded', 'true');
 		positionTextTypeMenu();
 		if (focusSelected) {
-			(menu.querySelector('[aria-selected="true"]') || menu.querySelector('.text-style-option'))?.focus();
+			(
+				menu.querySelector('[aria-selected="true"]') || menu.querySelector('.text-style-option')
+			)?.focus();
 		}
 	}
 
@@ -675,7 +775,9 @@
 		toast.querySelector('span').textContent = text;
 		toast.hidden = false;
 		clearTimeout(toastTimer);
-		toastTimer = window.setTimeout(() => { toast.hidden = true; }, 3200);
+		toastTimer = window.setTimeout(() => {
+			toast.hidden = true;
+		}, 3200);
 	}
 
 	function showLoading(title, text, progress = 0) {
@@ -694,9 +796,12 @@
 		setLoadingProgress(100);
 		const minimumVisible = Math.max(0, 420 - (performance.now() - state.loadingStartedAt));
 		window.clearTimeout(state.loadingHideTimer);
-		state.loadingHideTimer = window.setTimeout(() => {
-			if (cycle === state.loadingCycle) loading.hidden = true;
-		}, Math.max(180, minimumVisible));
+		state.loadingHideTimer = window.setTimeout(
+			() => {
+				if (cycle === state.loadingCycle) loading.hidden = true;
+			},
+			Math.max(180, minimumVisible)
+		);
 	}
 
 	function setLoadingProgress(percent) {
@@ -709,7 +814,9 @@
 
 	function formatBytes(bytes) {
 		const value = Number(bytes) || 0;
-		const formatter = new Intl.NumberFormat(state.locale || FALLBACK_LOCALE, { maximumFractionDigits: 2 });
+		const formatter = new Intl.NumberFormat(state.locale || FALLBACK_LOCALE, {
+			maximumFractionDigits: 2
+		});
 		if (value >= 1024 ** 3) return `${formatter.format(value / 1024 ** 3)} ${label('gigabytes')}`;
 		return `${formatter.format(value / 1024 ** 2)} ${label('megabytes')}`;
 	}
@@ -717,14 +824,28 @@
 	function renderHostState() {
 		const host = state.host;
 		byId('projectTitle').textContent = state.projectName || label('editorTitle');
-		const hostError = host.errorCode ? state.labels.errors[host.errorCode] || label('genericError') : '';
+		const hostError = host.errorCode
+			? state.labels.errors[host.errorCode] || label('genericError')
+			: '';
 		const hostStatus = host.statusCode ? state.labels.statuses[host.statusCode] || '' : '';
 		if (!host.statusCode) state.lastHostStatus = '';
 		else if (hostStatus && host.statusCode !== state.lastHostStatus) {
 			state.lastHostStatus = host.statusCode;
 			if (host.statusCode === 'saved' || host.statusCode === 'exported') showToast(hostStatus);
 		}
-		setStatus(hostError || hostStatus || (host.saving ? label('save') : host.exporting ? label('export') : state.dirty ? label('unsaved') : state.sessionId ? label('ready') : ''));
+		setStatus(
+			hostError ||
+				hostStatus ||
+				(host.saving
+					? label('save')
+					: host.exporting
+						? label('export')
+						: state.dirty
+							? label('unsaved')
+							: state.sessionId
+								? label('ready')
+								: '')
+		);
 		renderHistoryControls();
 		renderViewControls();
 		const hasActiveProject = Boolean(state.sessionId);
@@ -742,13 +863,19 @@
 		const meter = byId('storageMeter');
 		meter.hidden = !storage;
 		if (storage) {
-			byId('storageUsed').textContent = `${formatBytes(storage.usedBytes)} / ${formatBytes(storage.limitBytes)}`;
-			byId('storageAvailable').textContent = `${label('storageAvailable')}: ${formatBytes(storage.availableBytes)}`;
-			const percent = storage.limitBytes > 0 ? Math.min(100, storage.usedBytes / storage.limitBytes * 100) : 0;
+			byId('storageUsed').textContent =
+				`${formatBytes(storage.usedBytes)} / ${formatBytes(storage.limitBytes)}`;
+			byId('storageAvailable').textContent =
+				`${label('storageAvailable')}: ${formatBytes(storage.availableBytes)}`;
+			const percent =
+				storage.limitBytes > 0 ? Math.min(100, (storage.usedBytes / storage.limitBytes) * 100) : 0;
 			const progress = meter.querySelector('.storage-progress');
 			progress.setAttribute('aria-valuemin', '0');
 			progress.setAttribute('aria-valuemax', String(storage.limitBytes));
-			progress.setAttribute('aria-valuenow', String(Math.min(storage.usedBytes, storage.limitBytes)));
+			progress.setAttribute(
+				'aria-valuenow',
+				String(Math.min(storage.usedBytes, storage.limitBytes))
+			);
 			progress.querySelector('span').style.width = `${percent}%`;
 		}
 		renderProjects();
@@ -840,7 +967,9 @@
 
 	function openDeleteProjectDialog(project) {
 		state.deleteProjectCandidate = project;
-		byId('deleteProjectMessage').textContent = label('deleteProjectConfirmation', { name: project.name });
+		byId('deleteProjectMessage').textContent = label('deleteProjectConfirmation', {
+			name: project.name
+		});
 		byId('deleteProjectDialog').showModal();
 	}
 
@@ -867,12 +996,17 @@
 	}
 
 	function operationId(prefix) {
-		const unique = globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+		const unique =
+			globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 		return `${prefix}-${unique}`;
 	}
 
 	async function postJson(url, body) {
-		const response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+		const response = await fetch(url, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify(body)
+		});
 		const json = await response.json().catch(() => null);
 		if (!response.ok || !json?.ok) throw new Error(json?.error || `HTTP ${response.status}`);
 		return json;
@@ -892,8 +1026,8 @@
 		if (!map.width || !map.height) return;
 		const bounds = canvas.getBoundingClientRect();
 		state.scale = Math.min(bounds.width / map.width, bounds.height / map.height) * 0.92;
-		state.panX = -map.width * state.scale / 2;
-		state.panY = -map.height * state.scale / 2;
+		state.panX = (-map.width * state.scale) / 2;
+		state.panY = (-map.height * state.scale) / 2;
 		state.hasFit = true;
 		applyTransform();
 	}
@@ -901,8 +1035,8 @@
 	function zoomAt(factor, clientX, clientY) {
 		if (!map.width || !map.height) return;
 		const bounds = canvas.getBoundingClientRect();
-		const anchorX = (clientX ?? (bounds.left + bounds.width / 2)) - bounds.left - bounds.width / 2;
-		const anchorY = (clientY ?? (bounds.top + bounds.height / 2)) - bounds.top - bounds.height / 2;
+		const anchorX = (clientX ?? bounds.left + bounds.width / 2) - bounds.left - bounds.width / 2;
+		const anchorY = (clientY ?? bounds.top + bounds.height / 2) - bounds.top - bounds.height / 2;
 		const previousScale = state.scale;
 		state.scale = Math.max(0.08, Math.min(8, state.scale * factor));
 		const ratio = state.scale / previousScale;
@@ -921,7 +1055,8 @@
 		if (typeof createImageBitmap === 'function') {
 			const binary = atob(base64);
 			const bytes = new Uint8Array(binary.length);
-			for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+			for (let index = 0; index < binary.length; index += 1)
+				bytes[index] = binary.charCodeAt(index);
 			return createImageBitmap(new Blob([bytes], { type: 'image/png' }));
 		}
 		return new Promise((resolve, reject) => {
@@ -943,37 +1078,40 @@
 	function setPreview(base64, resetView, onReady) {
 		const version = ++state.previewVersion;
 		const startedAt = performance.now();
-		previewPatchQueue = decodeBase64Image(base64).then((image) => {
-			if (version !== state.previewVersion) {
+		previewPatchQueue = decodeBase64Image(base64)
+			.then((image) => {
+				if (version !== state.previewVersion) {
+					image.close?.();
+					return;
+				}
+				map.width = image.naturalWidth || image.width;
+				map.height = image.naturalHeight || image.height;
+				const context = map.getContext('2d');
+				if (context) {
+					context.clearRect(0, 0, map.width, map.height);
+					context.drawImage(image, 0, 0);
+					mapSurface.style.width = `${map.width}px`;
+					mapSurface.style.height = `${map.height}px`;
+					resizeOptimisticMap();
+					overlay.setAttribute('width', String(map.width));
+					overlay.setAttribute('height', String(map.height));
+					overlay.setAttribute('viewBox', `0 0 ${map.width} ${map.height}`);
+					if (resetView || !state.hasFit) fit();
+					else applyTransform();
+					renderOverlay();
+					onReady?.();
+				}
 				image.close?.();
-				return;
-			}
-			map.width = image.naturalWidth || image.width;
-			map.height = image.naturalHeight || image.height;
-			const context = map.getContext('2d');
-			if (context) {
-				context.clearRect(0, 0, map.width, map.height);
-				context.drawImage(image, 0, 0);
-				mapSurface.style.width = `${map.width}px`;
-				mapSurface.style.height = `${map.height}px`;
-				resizeOptimisticMap();
-				overlay.setAttribute('width', String(map.width));
-				overlay.setAttribute('height', String(map.height));
-				overlay.setAttribute('viewBox', `0 0 ${map.width} ${map.height}`);
-				if (resetView || !state.hasFit) fit(); else applyTransform();
-				renderOverlay();
-				onReady?.();
-			}
-			image.close?.();
-			clientLog('PATCH_PIPELINE_LOGGING', 'full-preview:applied', {
-				durationMs: Math.round(performance.now() - startedAt),
-				width: map.width,
-				height: map.height,
-				base64Length: base64.length
+				clientLog('PATCH_PIPELINE_LOGGING', 'full-preview:applied', {
+					durationMs: Math.round(performance.now() - startedAt),
+					width: map.width,
+					height: map.height,
+					base64Length: base64.length
+				});
+			})
+			.catch((error) => {
+				clientLog('PATCH_PIPELINE_LOGGING', 'full-preview:error', { error: String(error) });
 			});
-		}).catch((error) => {
-			clientLog('PATCH_PIPELINE_LOGGING', 'full-preview:error', { error: String(error) });
-		});
 		return previewPatchQueue;
 	}
 
@@ -981,26 +1119,29 @@
 		if (!base64 || !bounds || !map.width || !map.height) return Promise.resolve();
 		const version = state.previewVersion;
 		const queuedAt = performance.now();
-		previewPatchQueue = previewPatchQueue.catch((error) => {
-			clientLog('PATCH_PIPELINE_LOGGING', 'patch:queue-recovered', { error: String(error) });
-		}).then(async () => {
-			const decodeStartedAt = performance.now();
-			const image = await decodeBase64Image(base64);
-			const decodedAt = performance.now();
-			if (version === state.previewVersion) {
-				map.getContext('2d')?.drawImage(image, Number(bounds.x), Number(bounds.y));
-			}
-			image.close?.();
-			clientLog('PATCH_PIPELINE_LOGGING', 'patch:applied', {
-				queueMs: Math.round(decodeStartedAt - queuedAt),
-				decodeMs: Math.round(decodedAt - decodeStartedAt),
-				applyMs: Math.round(performance.now() - decodedAt),
-				base64Length: base64.length,
-				bounds
+		previewPatchQueue = previewPatchQueue
+			.catch((error) => {
+				clientLog('PATCH_PIPELINE_LOGGING', 'patch:queue-recovered', { error: String(error) });
+			})
+			.then(async () => {
+				const decodeStartedAt = performance.now();
+				const image = await decodeBase64Image(base64);
+				const decodedAt = performance.now();
+				if (version === state.previewVersion) {
+					map.getContext('2d')?.drawImage(image, Number(bounds.x), Number(bounds.y));
+				}
+				image.close?.();
+				clientLog('PATCH_PIPELINE_LOGGING', 'patch:applied', {
+					queueMs: Math.round(decodeStartedAt - queuedAt),
+					decodeMs: Math.round(decodedAt - decodeStartedAt),
+					applyMs: Math.round(performance.now() - decodedAt),
+					base64Length: base64.length,
+					bounds
+				});
+			})
+			.catch((error) => {
+				clientLog('PATCH_PIPELINE_LOGGING', 'patch:error', { error: String(error), bounds });
 			});
-		}).catch((error) => {
-			clientLog('PATCH_PIPELINE_LOGGING', 'patch:error', { error: String(error), bounds });
-		});
 		return previewPatchQueue;
 	}
 
@@ -1078,19 +1219,25 @@
 		if (!state.metadata || !map.width) return null;
 		const bounds = map.getBoundingClientRect();
 		return {
-			x: (event.clientX - bounds.left) / bounds.width * state.metadata.width,
-			y: (event.clientY - bounds.top) / bounds.height * state.metadata.height
+			x: ((event.clientX - bounds.left) / bounds.width) * state.metadata.width,
+			y: ((event.clientY - bounds.top) / bounds.height) * state.metadata.height
 		};
 	}
 
 	function projectToPreview(point) {
 		if (!state.metadata) return { x: 0, y: 0 };
-		return { x: point.x / state.metadata.width * map.width, y: point.y / state.metadata.height * map.height };
+		return {
+			x: (point.x / state.metadata.width) * map.width,
+			y: (point.y / state.metadata.height) * map.height
+		};
 	}
 
 	function projectToClient(point) {
 		const bounds = map.getBoundingClientRect();
-		return { x: bounds.left + point.x / state.metadata.width * bounds.width, y: bounds.top + point.y / state.metadata.height * bounds.height };
+		return {
+			x: bounds.left + (point.x / state.metadata.width) * bounds.width,
+			y: bounds.top + (point.y / state.metadata.height) * bounds.height
+		};
 	}
 
 	function resetTopology() {
@@ -1116,14 +1263,22 @@
 		const normalized = [];
 		const byId = new Map();
 		for (const raw of polygons) {
-			if (!Number.isInteger(Number(raw?.index)) || !Array.isArray(raw?.points) || raw.points.length < 3) continue;
+			if (
+				!Number.isInteger(Number(raw?.index)) ||
+				!Array.isArray(raw?.points) ||
+				raw.points.length < 3
+			)
+				continue;
 			const points = raw.points
 				.map((point) => [Number(point?.[0]), Number(point?.[1])])
 				.filter((point) => Number.isFinite(point[0]) && Number.isFinite(point[1]));
 			if (points.length < 3) continue;
-			const center = Array.isArray(raw.center) && Number.isFinite(Number(raw.center[0])) && Number.isFinite(Number(raw.center[1]))
-				? [Number(raw.center[0]), Number(raw.center[1])]
-				: polygonCentroid(points);
+			const center =
+				Array.isArray(raw.center) &&
+				Number.isFinite(Number(raw.center[0])) &&
+				Number.isFinite(Number(raw.center[1]))
+					? [Number(raw.center[0]), Number(raw.center[1])]
+					: polygonCentroid(points);
 			let minX = center[0];
 			let minY = center[1];
 			let maxX = center[0];
@@ -1149,7 +1304,10 @@
 			normalized.push(polygon);
 			byId.set(polygon.index, polygon);
 		}
-		const longestSide = Math.max(Number(state.metadata?.width) || 1, Number(state.metadata?.height) || 1);
+		const longestSide = Math.max(
+			Number(state.metadata?.width) || 1,
+			Number(state.metadata?.height) || 1
+		);
 		const cellSize = Math.max(24, Math.min(160, longestSide / 64));
 		const grid = new Map();
 		const keyFor = (x, y) => `${x}:${y}`;
@@ -1197,7 +1355,10 @@
 			if (version !== topologyRequestVersion || sessionId !== state.sessionId) return;
 			state.topology = null;
 			state.topologySessionId = null;
-			clientLog('TOPOLOGY_LOGGING', 'request:error', { durationMs: Math.round(performance.now() - startedAt), error: String(error) });
+			clientLog('TOPOLOGY_LOGGING', 'request:error', {
+				durationMs: Math.round(performance.now() - startedAt),
+				error: String(error)
+			});
 		} finally {
 			if (version === topologyRequestVersion) state.topologyLoading = false;
 		}
@@ -1217,7 +1378,8 @@
 		const candidates = new Map();
 		for (let gridX = minGridX; gridX <= maxGridX; gridX += 1) {
 			for (let gridY = minGridY; gridY <= maxGridY; gridY += 1) {
-				for (const polygon of grid.get(keyFor(gridX, gridY)) || []) candidates.set(polygon.index, polygon);
+				for (const polygon of grid.get(keyFor(gridX, gridY)) || [])
+					candidates.set(polygon.index, polygon);
 			}
 		}
 		return [...candidates.values()];
@@ -1272,7 +1434,8 @@
 	}
 
 	function drawOptimisticPolygon(polygon, mode, context = optimisticContext()) {
-		if (!context || !polygon?.points?.length || !state.metadata || !map.width || !map.height) return;
+		if (!context || !polygon?.points?.length || !state.metadata || !map.width || !map.height)
+			return;
 		context.beginPath();
 		polygon.points.forEach(([x, y], index) => {
 			const preview = projectToPreview({ x, y });
@@ -1312,7 +1475,13 @@
 			drawOptimisticPolygon(polygon, mode, context);
 			changed += 1;
 		}
-		if (changed) clientLog('OPTIMISTIC_RENDER_LOGGING', 'cells:painted', { token, mode, changed, pending: state.optimisticCells.size });
+		if (changed)
+			clientLog('OPTIMISTIC_RENDER_LOGGING', 'cells:painted', {
+				token,
+				mode,
+				changed,
+				pending: state.optimisticCells.size
+			});
 	}
 
 	function settleOptimisticCommit(commit, succeeded) {
@@ -1340,7 +1509,13 @@
 	}
 
 	function addServerTerrainPreviewToOptimisticFill(request, polygons) {
-		if (request.type !== 'terrain.brush' || !request.terrainToken || !Array.isArray(polygons) || !polygons.length) return;
+		if (
+			request.type !== 'terrain.brush' ||
+			!request.terrainToken ||
+			!Array.isArray(polygons) ||
+			!polygons.length
+		)
+			return;
 		const commit = state.terrainOptimisticCommits.get(request.terrainToken);
 		if (!commit) return;
 		for (const polygon of polygons) {
@@ -1365,21 +1540,29 @@
 	function renderOverlayNow() {
 		overlay.replaceChildren();
 		if (state.pathPreviewEdges.length) {
-			state.pathPreviewEdges.filter((edge) => edge.internal).forEach((edge) => appendOverlayPath(edge.points, 'path-edge-internal'));
-			state.pathPreviewEdges.filter((edge) => !edge.internal).forEach((edge) => appendOverlayPath(edge.points, 'path-edge-boundary'));
+			state.pathPreviewEdges
+				.filter((edge) => edge.internal)
+				.forEach((edge) => appendOverlayPath(edge.points, 'path-edge-internal'));
+			state.pathPreviewEdges
+				.filter((edge) => !edge.internal)
+				.forEach((edge) => appendOverlayPath(edge.points, 'path-edge-boundary'));
 		} else {
 			state.pathPreviewPolygons.forEach((polygon) => appendOverlayPolygon(polygon, 'path-cell'));
 		}
 		if (state.brushEdges.length) {
-			state.brushEdges.filter((edge) => edge.internal).forEach((edge) => appendOverlayPath(edge.points, 'brush-edge-internal'));
-			state.brushEdges.filter((edge) => !edge.internal).forEach((edge) => appendOverlayPath(edge.points, 'brush-edge-boundary'));
+			state.brushEdges
+				.filter((edge) => edge.internal)
+				.forEach((edge) => appendOverlayPath(edge.points, 'brush-edge-internal'));
+			state.brushEdges
+				.filter((edge) => !edge.internal)
+				.forEach((edge) => appendOverlayPath(edge.points, 'brush-edge-boundary'));
 		} else {
 			state.brushPolygons.forEach((polygon) => appendOverlayPolygon(polygon, 'brush-cell'));
 		}
 		const brush = brushFeedback();
 		if (brush && state.cursorPoint) {
 			const point = projectToPreview(state.cursorPoint);
-			const radius = brush.radius / state.metadata.width * map.width;
+			const radius = (brush.radius / state.metadata.width) * map.width;
 			const circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
 			circle.setAttribute('class', 'brush-radius');
 			circle.setAttribute('cx', String(point.x));
@@ -1387,17 +1570,35 @@
 			circle.setAttribute('r', String(radius));
 			overlay.append(circle);
 		}
-		const activeStroke = state.activeTool === 'provinces' ? state.boundaryPoints : state.activeTool === 'lines' ? state.linePoints : [];
+		const activeStroke =
+			state.activeTool === 'provinces'
+				? state.boundaryPoints
+				: state.activeTool === 'lines'
+					? state.linePoints
+					: [];
 		let previewStroke = state.pathPreviewPoints.length > 1 ? state.pathPreviewPoints : activeStroke;
-		if (state.activeTool === 'provinces' && state.provinceMode === 'lasso' && previewStroke.length > 2) {
+		if (
+			state.activeTool === 'provinces' &&
+			state.provinceMode === 'lasso' &&
+			previewStroke.length > 2
+		) {
 			const first = previewStroke[0];
 			const last = previewStroke.at(-1);
-			if (Math.hypot(first.x - last.x, first.y - last.y) > 0.001) previewStroke = [...previewStroke, first];
+			if (Math.hypot(first.x - last.x, first.y - last.y) > 0.001)
+				previewStroke = [...previewStroke, first];
 		}
 		if (previewStroke.length > 1) {
 			const path = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
 			path.setAttribute('class', 'stroke-preview');
-			path.setAttribute('points', previewStroke.map((point) => { const p = projectToPreview(point); return `${p.x},${p.y}`; }).join(' '));
+			path.setAttribute(
+				'points',
+				previewStroke
+					.map((point) => {
+						const p = projectToPreview(point);
+						return `${p.x},${p.y}`;
+					})
+					.join(' ')
+			);
 			overlay.append(path);
 		}
 		if (state.selectedText) {
@@ -1417,7 +1618,15 @@
 		if (!Array.isArray(polygon.points) || polygon.points.length < 3) return;
 		const cell = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
 		cell.setAttribute('class', className);
-		cell.setAttribute('points', polygon.points.map(([x, y]) => { const p = projectToPreview({ x, y }); return `${p.x},${p.y}`; }).join(' '));
+		cell.setAttribute(
+			'points',
+			polygon.points
+				.map(([x, y]) => {
+					const p = projectToPreview({ x, y });
+					return `${p.x},${p.y}`;
+				})
+				.join(' ')
+		);
 		overlay.append(cell);
 	}
 
@@ -1425,15 +1634,31 @@
 		if (!Array.isArray(points) || points.length < 2) return;
 		const path = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
 		path.setAttribute('class', className);
-		path.setAttribute('points', points.map(([x, y]) => { const point = projectToPreview({ x, y }); return `${point.x},${point.y}`; }).join(' '));
+		path.setAttribute(
+			'points',
+			points
+				.map(([x, y]) => {
+					const point = projectToPreview({ x, y });
+					return `${point.x},${point.y}`;
+				})
+				.join(' ')
+		);
 		overlay.append(path);
 	}
 
 	function brushFeedback() {
 		if (state.activeTool === 'terrain') return { radius: state.terrainRadius / 2, exact: true };
-		if (state.activeTool === 'provinces' && (state.provinceMode === 'boundaryDraw' || state.provinceMode === 'boundaryErase')) return { radius: state.boundaryRadius, exact: false };
+		if (
+			state.activeTool === 'provinces' &&
+			(state.provinceMode === 'boundaryDraw' || state.provinceMode === 'boundaryErase')
+		)
+			return { radius: state.boundaryRadius, exact: false };
 		if (state.activeTool === 'lines') return { radius: state.lineRadius, exact: false };
-		if (state.activeTool === 'icons' && (state.iconMode === 'erase' || state.selectedAsset?.type === 'trees')) return { radius: state.treeRadius / 2, exact: true };
+		if (
+			state.activeTool === 'icons' &&
+			(state.iconMode === 'erase' || state.selectedAsset?.type === 'trees')
+		)
+			return { radius: state.treeRadius / 2, exact: true };
 		return null;
 	}
 
@@ -1470,7 +1695,10 @@
 		const version = ++brushSelectionVersion;
 		const type = state.activeTool === 'icons' ? 'trees.brush' : 'terrain.brush';
 		const terrainToken = type === 'terrain.brush' ? state.terrainGesture?.token || null : null;
-		brushSelectionTimer = window.setTimeout(() => requestBrushSelection({ point, radius: brush.radius, type, version, terrainToken }), 45);
+		brushSelectionTimer = window.setTimeout(
+			() => requestBrushSelection({ point, radius: brush.radius, type, version, terrainToken }),
+			45
+		);
 	}
 
 	async function requestBrushSelection(request) {
@@ -1483,7 +1711,12 @@
 			try {
 				const json = await postJson('/api/editor/session/brush-selection', {
 					sessionId: state.sessionId,
-					command: { type: request.type, x: request.point.x, y: request.point.y, radius: request.radius }
+					command: {
+						type: request.type,
+						x: request.point.x,
+						y: request.point.y,
+						radius: request.radius
+					}
 				});
 				const polygons = Array.isArray(json.polygons) ? json.polygons : [];
 				addServerTerrainPreviewToOptimisticFill(request, polygons);
@@ -1515,7 +1748,10 @@
 		window.clearTimeout(pathPreviewTimer);
 		const version = ++pathPreviewVersion;
 		if (!state.sessionId || points.length < 2) return;
-		pathPreviewTimer = window.setTimeout(() => void requestPathPreview({ points, type, radius, version }), 70);
+		pathPreviewTimer = window.setTimeout(
+			() => void requestPathPreview({ points, type, radius, version }),
+			70
+		);
 	}
 
 	async function requestPathPreview(request) {
@@ -1526,9 +1762,14 @@
 		pathPreviewPending = true;
 		try {
 			try {
-				const json = await postJson('/api/editor/session/path-preview', { sessionId: state.sessionId, command: { type: request.type, points: request.points, radius: request.radius } });
+				const json = await postJson('/api/editor/session/path-preview', {
+					sessionId: state.sessionId,
+					command: { type: request.type, points: request.points, radius: request.radius }
+				});
 				if (request.version !== pathPreviewVersion) return;
-				state.pathPreviewPoints = Array.isArray(json.points) ? json.points.map(([x, y]) => ({ x, y })) : [];
+				state.pathPreviewPoints = Array.isArray(json.points)
+					? json.points.map(([x, y]) => ({ x, y }))
+					: [];
 				state.pathPreviewPolygons = Array.isArray(json.polygons) ? json.polygons : [];
 				state.pathPreviewEdges = Array.isArray(json.edges) ? json.edges : [];
 				renderOverlay();
@@ -1587,14 +1828,19 @@
 			const response = await fetch('/api/editor/session/open-stream', {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ sessionId: state.sessionId, projectBase64: data.projectBase64, previewMaxDimensionPixels: data.previewMaxDimensionPixels || 1024 })
+				body: JSON.stringify({
+					sessionId: state.sessionId,
+					projectBase64: data.projectBase64,
+					previewMaxDimensionPixels: data.previewMaxDimensionPixels || 1024
+				})
 			});
 			if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`);
 			await readSse(response.body, (event, payload) => {
 				if (workspaceRequestId !== state.workspaceRequestId) return;
 				if (event === 'phase') {
 					const phase = JSON.parse(payload);
-					byId('loadingText').textContent = state.labels.phases[phase.key] || label('phaseStarting');
+					byId('loadingText').textContent =
+						state.labels.phases[phase.key] || label('phaseStarting');
 					setLoadingProgress(PHASE_PROGRESS[phase.key] ?? phase.progress ?? 10);
 				}
 				if (event === 'result') {
@@ -1624,7 +1870,10 @@
 		if (!sessionId) throw new Error('Missing editor session');
 		await whenEditorIdle();
 		if (state.sessionId !== sessionId) throw new Error('Editor session changed');
-		const json = await postJson('/api/editor/session/project', { sessionId, operationId: currentOperationId });
+		const json = await postJson('/api/editor/session/project', {
+			sessionId,
+			operationId: currentOperationId
+		});
 		return json.projectBase64;
 	}
 
@@ -1638,8 +1887,14 @@
 			await previewPatchQueue;
 			if (state.sessionId !== sessionId) throw new Error('Editor session changed');
 			const previewBase64 = createProjectThumbnailBase64();
-			if (previewBase64) state.projectPreviewData[sessionId] = `data:image/jpeg;base64,${previewBase64}`;
-			postParent('nortantis:save', { operationId: currentOperationId, projectId: sessionId, projectBase64, previewBase64 });
+			if (previewBase64)
+				state.projectPreviewData[sessionId] = `data:image/jpeg;base64,${previewBase64}`;
+			postParent('nortantis:save', {
+				operationId: currentOperationId,
+				projectId: sessionId,
+				projectBase64,
+				previewBase64
+			});
 			state.dirty = false;
 		} catch {
 			if (state.sessionId === sessionId) setStatus(label('genericError'));
@@ -1659,8 +1914,15 @@
 			await previewPatchQueue;
 			if (state.sessionId !== sessionId) throw new Error('Editor session changed');
 			const previewBase64 = createProjectThumbnailBase64();
-			if (previewBase64) state.projectPreviewData[sessionId] = `data:image/jpeg;base64,${previewBase64}`;
-			postParent('nortantis:export', { operationId: currentOperationId, projectId: sessionId, projectBase64, previewBase64, format: 'jpg' });
+			if (previewBase64)
+				state.projectPreviewData[sessionId] = `data:image/jpeg;base64,${previewBase64}`;
+			postParent('nortantis:export', {
+				operationId: currentOperationId,
+				projectId: sessionId,
+				projectBase64,
+				previewBase64,
+				format: 'jpg'
+			});
 		} catch {
 			state.exportPreparing = false;
 			state.exportHostStarted = false;
@@ -1711,8 +1973,12 @@
 		state.brushEdges = [];
 		brushSelectionVersion += 1;
 		queuedBrushSelection = null;
-		document.querySelectorAll('[data-tool-button]').forEach((button) => button.classList.toggle('active', button.dataset.toolButton === tool));
-		document.querySelectorAll('[data-tool-panel]').forEach((panel) => panel.classList.toggle('active', panel.dataset.toolPanel === tool));
+		document
+			.querySelectorAll('[data-tool-button]')
+			.forEach((button) => button.classList.toggle('active', button.dataset.toolButton === tool));
+		document
+			.querySelectorAll('[data-tool-panel]')
+			.forEach((panel) => panel.classList.toggle('active', panel.dataset.toolPanel === tool));
 		if (tool === 'icons') void loadIconAssets();
 		renderOverlay();
 	}
@@ -1749,18 +2015,32 @@
 		redo.setAttribute('aria-busy', String(state.editPending));
 	}
 
-	function enqueueEditorOperation(kind, payload, { coalesce = false, optimisticCommit = null } = {}) {
+	function enqueueEditorOperation(
+		kind,
+		payload,
+		{ coalesce = false, optimisticCommit = null } = {}
+	) {
 		if (!state.sessionId) return Promise.resolve(null);
 		const sessionId = state.sessionId;
 		return new Promise((resolve) => {
 			if (coalesce && kind === 'edit') {
 				const previous = state.operationQueue.at(-1);
-				if (previous?.kind === 'edit' && previous.sessionId === sessionId
-						&& previous.payload.type === payload.type
-						&& previous.payload.historyGroup === payload.historyGroup) {
+				if (
+					previous?.kind === 'edit' &&
+					previous.sessionId === sessionId &&
+					previous.payload.type === payload.type &&
+					previous.payload.historyGroup === payload.historyGroup
+				) {
 					settleOptimisticCommit(previous.optimisticCommit, false);
 					previous.resolve?.(null);
-					state.operationQueue[state.operationQueue.length - 1] = { kind, payload, sessionId, resolve, coalesce, optimisticCommit };
+					state.operationQueue[state.operationQueue.length - 1] = {
+						kind,
+						payload,
+						sessionId,
+						resolve,
+						coalesce,
+						optimisticCommit
+					};
 					return;
 				}
 			}
@@ -1800,14 +2080,18 @@
 				if (item.sessionId === state.sessionId) {
 					if (result.metadata) setSessionMetadata(result.metadata);
 					if (result.previewBase64) await setPreview(result.previewBase64, false);
-					else if (result.previewPatchBase64 && result.previewPatch) await applyPreviewPatch(result.previewPatchBase64, result.previewPatch);
+					else if (result.previewPatchBase64 && result.previewPatch)
+						await applyPreviewPatch(result.previewPatchBase64, result.previewPatch);
 					state.dirty = true;
 					setStatus(label('unsaved'));
 				}
 				succeeded = true;
 				settleOptimisticCommit(item.optimisticCommit, true);
 			} else {
-				result = await postJson('/api/editor/session/history', { sessionId: item.sessionId, action: item.payload });
+				result = await postJson('/api/editor/session/history', {
+					sessionId: item.sessionId,
+					action: item.payload
+				});
 				if (item.sessionId === state.sessionId) {
 					if (result.metadata) setSessionMetadata(result.metadata);
 					else {
@@ -1831,7 +2115,10 @@
 				succeeded = true;
 			}
 		} catch (error) {
-			clientLog('PATCH_PIPELINE_LOGGING', 'operation:error', { type: item.payload?.type || item.kind, error: String(error) });
+			clientLog('PATCH_PIPELINE_LOGGING', 'operation:error', {
+				type: item.payload?.type || item.kind,
+				error: String(error)
+			});
 			if (item.sessionId === state.sessionId) setStatus(label('genericError'));
 		} finally {
 			if (!succeeded && item.optimisticCommit) settleOptimisticCommit(item.optimisticCommit, false);
@@ -1843,7 +2130,10 @@
 	}
 
 	function sendEdit(command, coalesce = false, options = {}) {
-		const nextCommand = state.historyGroup && !command.historyGroup ? { ...command, historyGroup: state.historyGroup } : command;
+		const nextCommand =
+			state.historyGroup && !command.historyGroup
+				? { ...command, historyGroup: state.historyGroup }
+				: command;
 		return enqueueEditorOperation('edit', nextCommand, { coalesce, ...options });
 	}
 
@@ -1889,7 +2179,11 @@
 		state.terrainOptimisticCommits.set(token, optimisticCommit);
 		state.terrainGesture = gesture;
 		addTerrainGestureSample(gesture, point);
-		clientLog('GESTURE_BATCH_LOGGING', 'terrain:start', { token: gesture.token, mode: gesture.mode, radius: gesture.radius });
+		clientLog('GESTURE_BATCH_LOGGING', 'terrain:start', {
+			token: gesture.token,
+			mode: gesture.mode,
+			radius: gesture.radius
+		});
 	}
 
 	function appendTerrainGesture(point) {
@@ -1903,7 +2197,10 @@
 		const distance = Math.hypot(point.x - previous.x, point.y - previous.y);
 		const spacing = Math.max(3, gesture.radius * 0.42);
 		if (distance < spacing) return;
-		const steps = Math.min(Math.ceil(distance / spacing), MAX_TERRAIN_STROKE_POINTS - gesture.points.length);
+		const steps = Math.min(
+			Math.ceil(distance / spacing),
+			MAX_TERRAIN_STROKE_POINTS - gesture.points.length
+		);
 		for (let step = 1; step <= steps; step += 1) {
 			const ratio = step / steps;
 			addTerrainGestureSample(gesture, {
@@ -1924,12 +2221,16 @@
 			optimisticCenterCount: gesture.centerIds.size,
 			drawDurationMs: Math.round(performance.now() - gesture.startedAt)
 		});
-		await sendEdit({
-			type: 'terrain.stroke',
-			mode: gesture.mode,
-			radius: gesture.radius,
-			points: gesture.points
-		}, false, { optimisticCommit });
+		await sendEdit(
+			{
+				type: 'terrain.stroke',
+				mode: gesture.mode,
+				radius: gesture.radius,
+				points: gesture.points
+			},
+			false,
+			{ optimisticCommit }
+		);
 	}
 
 	function cancelTerrainGesture() {
@@ -1937,9 +2238,11 @@
 		state.terrainGesture = null;
 		if (!gesture) return;
 		settleOptimisticCommit(gesture.optimisticCommit, false);
-		clientLog('GESTURE_BATCH_LOGGING', 'terrain:cancel', { token: gesture.token, pointCount: gesture.points.length });
+		clientLog('GESTURE_BATCH_LOGGING', 'terrain:cancel', {
+			token: gesture.token,
+			pointCount: gesture.points.length
+		});
 	}
-
 
 	function iconBrushKind() {
 		if (state.iconMode === 'erase') return 'erase';
@@ -1973,7 +2276,11 @@
 		};
 		state.iconGesture = gesture;
 		addIconGestureSample(gesture, point);
-		clientLog('GESTURE_BATCH_LOGGING', 'icons:start', { token: gesture.token, mode, radius: gesture.radius });
+		clientLog('GESTURE_BATCH_LOGGING', 'icons:start', {
+			token: gesture.token,
+			mode,
+			radius: gesture.radius
+		});
 	}
 
 	function appendIconGesture(point) {
@@ -1987,7 +2294,10 @@
 		const distance = Math.hypot(point.x - previous.x, point.y - previous.y);
 		const spacing = Math.max(3, gesture.radius * 0.42);
 		if (distance < spacing) return;
-		const steps = Math.min(Math.ceil(distance / spacing), MAX_ICON_STROKE_POINTS - gesture.points.length);
+		const steps = Math.min(
+			Math.ceil(distance / spacing),
+			MAX_ICON_STROKE_POINTS - gesture.points.length
+		);
 		for (let step = 1; step <= steps; step += 1) {
 			const ratio = step / steps;
 			addIconGestureSample(gesture, {
@@ -2007,16 +2317,17 @@
 			mode: gesture.mode,
 			centerIds: [...gesture.centerIds]
 		};
-		const command = gesture.mode === 'erase'
-			? { type: 'relief.erase.stroke', radius: gesture.radius, points: gesture.points }
-			: {
-				type: 'trees.stroke',
-				radius: gesture.radius,
-				points: gesture.points,
-				artPack: gesture.asset?.artPack,
-				treeType: gesture.asset?.group,
-				density: gesture.density
-			};
+		const command =
+			gesture.mode === 'erase'
+				? { type: 'relief.erase.stroke', radius: gesture.radius, points: gesture.points }
+				: {
+						type: 'trees.stroke',
+						radius: gesture.radius,
+						points: gesture.points,
+						artPack: gesture.asset?.artPack,
+						treeType: gesture.asset?.group,
+						density: gesture.density
+					};
 		clientLog('GESTURE_BATCH_LOGGING', 'icons:flush', {
 			token: gesture.token,
 			mode: gesture.mode,
@@ -2031,12 +2342,27 @@
 		const gesture = state.iconGesture;
 		state.iconGesture = null;
 		if (!gesture) return;
-		settleOptimisticCommit({ kind: 'icons', token: gesture.token, centerIds: [...gesture.centerIds], mode: gesture.mode }, false);
-		clientLog('GESTURE_BATCH_LOGGING', 'icons:cancel', { token: gesture.token, pointCount: gesture.points.length });
+		settleOptimisticCommit(
+			{
+				kind: 'icons',
+				token: gesture.token,
+				centerIds: [...gesture.centerIds],
+				mode: gesture.mode
+			},
+			false
+		);
+		clientLog('GESTURE_BATCH_LOGGING', 'icons:cancel', {
+			token: gesture.token,
+			pointCount: gesture.points.length
+		});
 	}
 
 	async function finishBoundary() {
-		if (state.boundaryPoints.length < 2) { state.boundaryPoints = []; renderOverlay(); return; }
+		if (state.boundaryPoints.length < 2) {
+			state.boundaryPoints = [];
+			renderOverlay();
+			return;
+		}
 		const points = state.boundaryPoints;
 		window.clearTimeout(pathPreviewTimer);
 		pathPreviewVersion += 1;
@@ -2046,7 +2372,13 @@
 		state.pathPreviewPolygons = [];
 		state.pathPreviewEdges = [];
 		renderOverlay();
-		await sendEdit({ type: state.provinceMode === 'boundaryErase' ? 'region.boundary.erase' : 'region.boundary.draw', points, radius: state.boundaryRadius, color: state.regionColor });
+		await sendEdit({
+			type:
+				state.provinceMode === 'boundaryErase' ? 'region.boundary.erase' : 'region.boundary.draw',
+			points,
+			radius: state.boundaryRadius,
+			color: state.regionColor
+		});
 	}
 
 	async function finishIslandLasso() {
@@ -2073,7 +2405,10 @@
 	async function regionAt(point) {
 		if (state.provinceMode === 'pick') {
 			try {
-				const json = await postJson('/api/editor/session/region-color', { sessionId: state.sessionId, command: { x: point.x, y: point.y } });
+				const json = await postJson('/api/editor/session/region-color', {
+					sessionId: state.sessionId,
+					command: { x: point.x, y: point.y }
+				});
 				setRegionColor(json.color);
 				byId('regionStatus').textContent = label('selectedRegion', { id: json.regionId });
 			} catch {
@@ -2085,7 +2420,11 @@
 	}
 
 	async function finishLine() {
-		if (state.linePoints.length < 2) { state.linePoints = []; renderOverlay(); return; }
+		if (state.linePoints.length < 2) {
+			state.linePoints = [];
+			renderOverlay();
+			return;
+		}
 		const points = state.linePoints;
 		window.clearTimeout(pathPreviewTimer);
 		pathPreviewVersion += 1;
@@ -2095,12 +2434,20 @@
 		state.pathPreviewPolygons = [];
 		state.pathPreviewEdges = [];
 		renderOverlay();
-		await sendEdit({ type: `${state.lineType}.${state.lineMode}`, points, radius: state.lineRadius, width: state.lineWidth });
+		await sendEdit({
+			type: `${state.lineType}.${state.lineMode}`,
+			points,
+			radius: state.lineRadius,
+			width: state.lineWidth
+		});
 	}
 
 	async function pickText(point) {
 		try {
-			const json = await postJson('/api/editor/session/text-pick', { sessionId: state.sessionId, command: { x: point.x, y: point.y } });
+			const json = await postJson('/api/editor/session/text-pick', {
+				sessionId: state.sessionId,
+				command: { x: point.x, y: point.y }
+			});
 			state.selectedText = json.text;
 			state.textDragPoint = null;
 			if (json.text) {
@@ -2143,7 +2490,13 @@
 		const y = Number(inlineText.dataset.y);
 		inlineText.hidden = true;
 		if (!value) return;
-		const json = await sendEdit({ type: 'text.add', x, y, text: value, textType: byId('textType').value || 'Other_mountains' });
+		const json = await sendEdit({
+			type: 'text.add',
+			x,
+			y,
+			text: value,
+			textType: byId('textType').value || 'Other_mountains'
+		});
 		if (json?.text) state.selectedText = json.text;
 	}
 
@@ -2200,9 +2553,14 @@
 			heading.textContent = label(type);
 			const grid = document.createElement('div');
 			grid.className = 'icon-grid';
-			const assets = type === 'trees'
-				? data.groups.flatMap((group) => group.icons.slice(0, 1).map((name) => ({ type, group: group.id, name })))
-				: data.groups.flatMap((group) => group.icons.map((name) => ({ type, group: group.id, name })));
+			const assets =
+				type === 'trees'
+					? data.groups.flatMap((group) =>
+							group.icons.slice(0, 1).map((name) => ({ type, group: group.id, name }))
+						)
+					: data.groups.flatMap((group) =>
+							group.icons.map((name) => ({ type, group: group.id, name }))
+						);
 			assets.forEach((asset) => {
 				const button = document.createElement('button');
 				button.type = 'button';
@@ -2215,7 +2573,9 @@
 				button.append(image);
 				button.onclick = () => {
 					state.selectedAsset = { ...asset, artPack: state.iconAssets.artPack };
-					library.querySelectorAll('.icon-tile').forEach((tile) => tile.classList.toggle('active', tile === button));
+					library
+						.querySelectorAll('.icon-tile')
+						.forEach((tile) => tile.classList.toggle('active', tile === button));
 					byId('treeDensityField').hidden = type !== 'trees';
 					byId('treeRadiusField').hidden = state.iconMode !== 'erase' && type !== 'trees';
 					if (state.cursorPoint) updateBrushFeedback(state.cursorPoint);
@@ -2231,7 +2591,16 @@
 
 	async function loadIconPreview(image, asset) {
 		try {
-			const response = await fetch('/api/editor/assets/icon-preview', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: state.sessionId, type: asset.type, group: asset.group, name: asset.name }) });
+			const response = await fetch('/api/editor/assets/icon-preview', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({
+					sessionId: state.sessionId,
+					type: asset.type,
+					group: asset.group,
+					name: asset.name
+				})
+			});
 			if (!response.ok) return;
 			const url = URL.createObjectURL(await response.blob());
 			image.onload = () => URL.revokeObjectURL(url);
@@ -2242,13 +2611,39 @@
 	}
 
 	function iconAt(point) {
-		if (state.iconMode === 'erase') return sendEdit({ type: 'relief.erase', x: point.x, y: point.y, radius: state.treeRadius / 2 }, true);
+		if (state.iconMode === 'erase')
+			return sendEdit(
+				{ type: 'relief.erase', x: point.x, y: point.y, radius: state.treeRadius / 2 },
+				true
+			);
 		if (!state.selectedAsset) return Promise.resolve();
 		const asset = state.selectedAsset;
 		if (asset?.type === 'trees') {
-			return sendEdit({ type: state.iconMode === 'place' ? 'trees.center.set' : 'trees.center.clear', x: point.x, y: point.y, radius: state.treeRadius / 2, artPack: asset.artPack, treeType: asset.group, density: state.treeDensity / 10 }, true);
+			return sendEdit(
+				{
+					type: state.iconMode === 'place' ? 'trees.center.set' : 'trees.center.clear',
+					x: point.x,
+					y: point.y,
+					radius: state.treeRadius / 2,
+					artPack: asset.artPack,
+					treeType: asset.group,
+					density: state.treeDensity / 10
+				},
+				true
+			);
 		}
-		return sendEdit({ type: 'icon.center.set', x: point.x, y: point.y, iconKind: asset.type, artPack: asset.artPack, groupId: asset.group, iconName: asset.name }, true);
+		return sendEdit(
+			{
+				type: 'icon.center.set',
+				x: point.x,
+				y: point.y,
+				iconKind: asset.type,
+				artPack: asset.artPack,
+				groupId: asset.group,
+				iconName: asset.name
+			},
+			true
+		);
 	}
 
 	function openGenerationDialog(blank) {
@@ -2261,8 +2656,29 @@
 	}
 
 	const PHASE_PROGRESS = {
-		creatingMap: 3, lowMemory: 6, graph: 12, backgroundImage: 20, icons: 30, mountains: 36, dunes: 41, trees: 46, cities: 50,
-		land: 56, shores: 61, rivers: 66, ocean: 70, waves: 74, roads: 78, drawIcons: 82, text: 87, border: 91, grunge: 94, grungeJob: 95, frayedEdgesJob: 96, frayedEdges: 98, done: 100
+		creatingMap: 3,
+		lowMemory: 6,
+		graph: 12,
+		backgroundImage: 20,
+		icons: 30,
+		mountains: 36,
+		dunes: 41,
+		trees: 46,
+		cities: 50,
+		land: 56,
+		shores: 61,
+		rivers: 66,
+		ocean: 70,
+		waves: 74,
+		roads: 78,
+		drawIcons: 82,
+		text: 87,
+		border: 91,
+		grunge: 94,
+		grungeJob: 95,
+		frayedEdgesJob: 96,
+		frayedEdges: 98,
+		done: 100
 	};
 
 	async function generateMap(size) {
@@ -2290,14 +2706,22 @@
 			const response = await fetch('/api/editor/session/generate-stream', {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ sessionId, name: state.projectName, size, blank: state.generationBlank, regionCount, locale: state.locale || FALLBACK_LOCALE })
+				body: JSON.stringify({
+					sessionId,
+					name: state.projectName,
+					size,
+					blank: state.generationBlank,
+					regionCount,
+					locale: state.locale || FALLBACK_LOCALE
+				})
 			});
 			if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`);
 			await readSse(response.body, (event, data) => {
 				if (workspaceRequestId !== state.workspaceRequestId) return;
 				if (event === 'phase') {
 					const phase = JSON.parse(data);
-					byId('loadingText').textContent = state.labels.phases[phase.key] || label('phaseStarting');
+					byId('loadingText').textContent =
+						state.labels.phases[phase.key] || label('phaseStarting');
 					setLoadingProgress(PHASE_PROGRESS[phase.key] ?? phase.progress ?? 10);
 				}
 				if (event === 'result') {
@@ -2366,7 +2790,9 @@
 		applyTransform();
 	}
 
-	document.querySelectorAll('[data-tool-button]').forEach((button) => { button.onclick = () => setTool(button.dataset.toolButton); });
+	document.querySelectorAll('[data-tool-button]').forEach((button) => {
+		button.onclick = () => setTool(button.dataset.toolButton);
+	});
 	byId('backLink').onclick = (event) => {
 		event.preventDefault();
 		postParent('nortantis:back');
@@ -2408,10 +2834,24 @@
 	byId('customRegionCount').onchange = () => {
 		byId('regionCountField').hidden = !byId('customRegionCount').checked;
 	};
-	document.querySelectorAll('[data-generation-size]').forEach((button) => { button.onclick = () => void generateMap(Number(button.dataset.generationSize)); });
-	byId('landMode').onclick = () => { state.terrainMode = 'land'; byId('landMode').classList.add('active'); byId('waterMode').classList.remove('active'); };
-	byId('waterMode').onclick = () => { state.terrainMode = 'water'; byId('waterMode').classList.add('active'); byId('landMode').classList.remove('active'); };
-	byId('terrainRadius').oninput = (event) => { state.terrainRadius = Number(event.target.value); byId('terrainRadiusValue').value = String(state.terrainRadius); if (state.cursorPoint) updateBrushFeedback(state.cursorPoint); };
+	document.querySelectorAll('[data-generation-size]').forEach((button) => {
+		button.onclick = () => void generateMap(Number(button.dataset.generationSize));
+	});
+	byId('landMode').onclick = () => {
+		state.terrainMode = 'land';
+		byId('landMode').classList.add('active');
+		byId('waterMode').classList.remove('active');
+	};
+	byId('waterMode').onclick = () => {
+		state.terrainMode = 'water';
+		byId('waterMode').classList.add('active');
+		byId('landMode').classList.remove('active');
+	};
+	byId('terrainRadius').oninput = (event) => {
+		state.terrainRadius = Number(event.target.value);
+		byId('terrainRadiusValue').value = String(state.terrainRadius);
+		if (state.cursorPoint) updateBrushFeedback(state.cursorPoint);
+	};
 	function setProvinceMode(mode) {
 		state.provinceMode = mode;
 		window.clearTimeout(pathPreviewTimer);
@@ -2422,13 +2862,29 @@
 		state.pathPreviewPolygons = [];
 		state.pathPreviewEdges = [];
 		state.drawing = false;
-		['regionPaint', 'regionPick', 'islandLasso', 'boundaryDraw', 'boundaryErase'].forEach((id) => byId(id).classList.toggle('active', id === ({ paint: 'regionPaint', pick: 'regionPick', lasso: 'islandLasso', boundaryDraw: 'boundaryDraw', boundaryErase: 'boundaryErase' })[mode]));
+		['regionPaint', 'regionPick', 'islandLasso', 'boundaryDraw', 'boundaryErase'].forEach((id) =>
+			byId(id).classList.toggle(
+				'active',
+				id ===
+					{
+						paint: 'regionPaint',
+						pick: 'regionPick',
+						lasso: 'islandLasso',
+						boundaryDraw: 'boundaryDraw',
+						boundaryErase: 'boundaryErase'
+					}[mode]
+			)
+		);
 		byId('regionStatus').textContent = label(mode === 'lasso' ? 'islandLassoHint' : 'regionHint');
 		renderOverlay();
 	}
 	byId('boundaryDraw').onclick = () => setProvinceMode('boundaryDraw');
 	byId('boundaryErase').onclick = () => setProvinceMode('boundaryErase');
-	byId('boundaryRadius').oninput = (event) => { state.boundaryRadius = Number(event.target.value); byId('boundaryRadiusValue').value = String(state.boundaryRadius); if (state.cursorPoint) updateBrushFeedback(state.cursorPoint); };
+	byId('boundaryRadius').oninput = (event) => {
+		state.boundaryRadius = Number(event.target.value);
+		byId('boundaryRadiusValue').value = String(state.boundaryRadius);
+		if (state.cursorPoint) updateBrushFeedback(state.cursorPoint);
+	};
 	byId('regionPaint').onclick = () => setProvinceMode('paint');
 	byId('regionPick').onclick = () => setProvinceMode('pick');
 	byId('islandLasso').onclick = () => setProvinceMode('lasso');
@@ -2444,12 +2900,14 @@
 		updateRegionColorSurfaceFromPointer(event);
 	};
 	regionColorSurface.onpointermove = (event) => {
-		if (regionColorSurface.hasPointerCapture(event.pointerId)) updateRegionColorSurfaceFromPointer(event);
+		if (regionColorSurface.hasPointerCapture(event.pointerId))
+			updateRegionColorSurfaceFromPointer(event);
 	};
 	regionColorSurface.onkeydown = (event) => {
 		const step = event.shiftKey ? 10 : 1;
 		if (event.key === 'ArrowLeft') setRegionColorFromHsv({ s: state.regionSaturation - step });
-		else if (event.key === 'ArrowRight') setRegionColorFromHsv({ s: state.regionSaturation + step });
+		else if (event.key === 'ArrowRight')
+			setRegionColorFromHsv({ s: state.regionSaturation + step });
 		else if (event.key === 'ArrowUp') setRegionColorFromHsv({ v: state.regionBrightness + step });
 		else if (event.key === 'ArrowDown') setRegionColorFromHsv({ v: state.regionBrightness - step });
 		else return;
@@ -2465,8 +2923,10 @@
 	};
 	regionColorHue.onkeydown = (event) => {
 		const step = event.shiftKey ? 10 : 1;
-		if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') setRegionColorFromHsv({ h: state.regionHue - step });
-		else if (event.key === 'ArrowRight' || event.key === 'ArrowUp') setRegionColorFromHsv({ h: state.regionHue + step });
+		if (event.key === 'ArrowLeft' || event.key === 'ArrowDown')
+			setRegionColorFromHsv({ h: state.regionHue - step });
+		else if (event.key === 'ArrowRight' || event.key === 'ArrowUp')
+			setRegionColorFromHsv({ h: state.regionHue + step });
 		else if (event.key === 'Home') setRegionColorFromHsv({ h: 0 });
 		else if (event.key === 'End') setRegionColorFromHsv({ h: 360 });
 		else return;
@@ -2484,15 +2944,32 @@
 			closeRegionColorPicker({ restore: true });
 		}
 	};
-	function setLineType(type) { state.lineType = type; byId('roadType').classList.toggle('active', type === 'road'); byId('riverType').classList.toggle('active', type === 'river'); byId('riverWidthField').hidden = type !== 'river'; }
-	function setLineMode(mode) { state.lineMode = mode; byId('lineDraw').classList.toggle('active', mode === 'draw'); byId('lineErase').classList.toggle('active', mode === 'erase'); }
+	function setLineType(type) {
+		state.lineType = type;
+		byId('roadType').classList.toggle('active', type === 'road');
+		byId('riverType').classList.toggle('active', type === 'river');
+		byId('riverWidthField').hidden = type !== 'river';
+	}
+	function setLineMode(mode) {
+		state.lineMode = mode;
+		byId('lineDraw').classList.toggle('active', mode === 'draw');
+		byId('lineErase').classList.toggle('active', mode === 'erase');
+	}
 	byId('roadType').onclick = () => setLineType('road');
 	byId('riverType').onclick = () => setLineType('river');
 	byId('lineDraw').onclick = () => setLineMode('draw');
 	byId('lineErase').onclick = () => setLineMode('erase');
-	byId('riverWidth').oninput = (event) => { state.lineWidth = Number(event.target.value); byId('riverWidthValue').value = String(state.lineWidth); };
-	byId('lineRadius').oninput = (event) => { state.lineRadius = Number(event.target.value); byId('lineRadiusValue').value = String(state.lineRadius); if (state.cursorPoint) updateBrushFeedback(state.cursorPoint); };
-	byId('textValue').onchange = () => void updateSelectedText({ text: byId('textValue').value.trim() });
+	byId('riverWidth').oninput = (event) => {
+		state.lineWidth = Number(event.target.value);
+		byId('riverWidthValue').value = String(state.lineWidth);
+	};
+	byId('lineRadius').oninput = (event) => {
+		state.lineRadius = Number(event.target.value);
+		byId('lineRadiusValue').value = String(state.lineRadius);
+		if (state.cursorPoint) updateBrushFeedback(state.cursorPoint);
+	};
+	byId('textValue').onchange = () =>
+		void updateSelectedText({ text: byId('textValue').value.trim() });
 	byId('textTypeTrigger').onclick = () => {
 		const isOpen = byId('textTypeDropdown').dataset.open === 'true';
 		if (isOpen) closeTextTypeDropdown();
@@ -2513,9 +2990,13 @@
 		const colorPicker = byId('regionColorPicker');
 		if (regionColorPickerIsOpen() && !colorPicker?.contains(event.target)) closeRegionColorPicker();
 	});
-	document.querySelector('.tool-panel-scroll')?.addEventListener('scroll', () => {
-		if (textTypeDropdownIsOpen()) positionTextTypeMenu();
-	}, { passive: true });
+	document.querySelector('.tool-panel-scroll')?.addEventListener(
+		'scroll',
+		() => {
+			if (textTypeDropdownIsOpen()) positionTextTypeMenu();
+		},
+		{ passive: true }
+	);
 	window.addEventListener('resize', () => {
 		if (textTypeDropdownIsOpen()) positionTextTypeMenu();
 	});
@@ -2528,14 +3009,41 @@
 	byId('textType').onchange = () => void updateSelectedText({ textType: byId('textType').value });
 	byId('deleteText').onclick = () => void deleteSelectedText();
 	inlineText.onkeydown = (event) => {
-		if (event.key === 'Enter') { event.preventDefault(); void commitInlineText(); }
-		if (event.key === 'Escape') { event.preventDefault(); cancelInlineText(); canvas.focus({ preventScroll: true }); }
+		if (event.key === 'Enter') {
+			event.preventDefault();
+			void commitInlineText();
+		}
+		if (event.key === 'Escape') {
+			event.preventDefault();
+			cancelInlineText();
+			canvas.focus({ preventScroll: true });
+		}
 	};
 	inlineText.onblur = () => void commitInlineText();
-	byId('iconPlace').onclick = () => { if (state.iconGesture) cancelIconGesture(); state.iconMode = 'place'; byId('iconPlace').classList.add('active'); byId('iconErase').classList.remove('active'); byId('treeRadiusField').hidden = state.selectedAsset?.type !== 'trees'; };
-	byId('iconErase').onclick = () => { if (state.iconGesture) cancelIconGesture(); state.iconMode = 'erase'; byId('iconErase').classList.add('active'); byId('iconPlace').classList.remove('active'); byId('treeRadiusField').hidden = false; if (state.cursorPoint) updateBrushFeedback(state.cursorPoint); };
-	byId('treeDensity').oninput = (event) => { state.treeDensity = Number(event.target.value); byId('treeDensityValue').value = String(state.treeDensity); };
-	byId('treeRadius').oninput = (event) => { state.treeRadius = Number(event.target.value); byId('treeRadiusValue').value = String(state.treeRadius); if (state.cursorPoint) updateBrushFeedback(state.cursorPoint); };
+	byId('iconPlace').onclick = () => {
+		if (state.iconGesture) cancelIconGesture();
+		state.iconMode = 'place';
+		byId('iconPlace').classList.add('active');
+		byId('iconErase').classList.remove('active');
+		byId('treeRadiusField').hidden = state.selectedAsset?.type !== 'trees';
+	};
+	byId('iconErase').onclick = () => {
+		if (state.iconGesture) cancelIconGesture();
+		state.iconMode = 'erase';
+		byId('iconErase').classList.add('active');
+		byId('iconPlace').classList.remove('active');
+		byId('treeRadiusField').hidden = false;
+		if (state.cursorPoint) updateBrushFeedback(state.cursorPoint);
+	};
+	byId('treeDensity').oninput = (event) => {
+		state.treeDensity = Number(event.target.value);
+		byId('treeDensityValue').value = String(state.treeDensity);
+	};
+	byId('treeRadius').oninput = (event) => {
+		state.treeRadius = Number(event.target.value);
+		byId('treeRadiusValue').value = String(state.treeRadius);
+		if (state.cursorPoint) updateBrushFeedback(state.cursorPoint);
+	};
 
 	canvas.addEventListener('pointerdown', (event) => {
 		if (!state.metadata || !state.sessionId) return;
@@ -2552,10 +3060,17 @@
 		const point = mapPoint(event);
 		if (!point) return;
 		beginHistoryGesture();
-		if (state.activeTool === 'terrain') { state.drawing = true; startTerrainGesture(point); }
+		if (state.activeTool === 'terrain') {
+			state.drawing = true;
+			startTerrainGesture(point);
+		}
 		updateBrushFeedback(point);
 		if (state.activeTool === 'provinces') {
-			if (state.provinceMode === 'boundaryDraw' || state.provinceMode === 'boundaryErase' || state.provinceMode === 'lasso') {
+			if (
+				state.provinceMode === 'boundaryDraw' ||
+				state.provinceMode === 'boundaryErase' ||
+				state.provinceMode === 'lasso'
+			) {
 				window.clearTimeout(pathPreviewTimer);
 				pathPreviewVersion += 1;
 				queuedPathPreview = null;
@@ -2565,8 +3080,7 @@
 				state.drawing = true;
 				state.boundaryPoints = [point];
 				renderOverlay();
-			}
-			else void regionAt(point);
+			} else void regionAt(point);
 		}
 		if (state.activeTool === 'lines') {
 			window.clearTimeout(pathPreviewTimer);
@@ -2582,7 +3096,12 @@
 		if (state.activeTool === 'text') {
 			if (state.selectedText) {
 				const distance = Math.hypot(point.x - state.selectedText.x, point.y - state.selectedText.y);
-				if (distance < 100) { state.draggingText = true; state.textDragPoint = point; renderOverlay(); return; }
+				if (distance < 100) {
+					state.draggingText = true;
+					state.textDragPoint = point;
+					renderOverlay();
+					return;
+				}
 			}
 			void pickText(point);
 		}
@@ -2609,22 +3128,38 @@
 			if (!previous || Math.hypot(point.x - previous.x, point.y - previous.y) >= 8) {
 				state.boundaryPoints.push(point);
 				if (state.provinceMode === 'lasso') {
-					if (state.boundaryPoints.length >= 3) schedulePathPreview([...state.boundaryPoints], 'region.islands.lasso', 0);
+					if (state.boundaryPoints.length >= 3)
+						schedulePathPreview([...state.boundaryPoints], 'region.islands.lasso', 0);
 				} else {
-					schedulePathPreview([...state.boundaryPoints], `region.boundary.${state.provinceMode === 'boundaryErase' ? 'erase' : 'draw'}`, state.boundaryRadius);
+					schedulePathPreview(
+						[...state.boundaryPoints],
+						`region.boundary.${state.provinceMode === 'boundaryErase' ? 'erase' : 'draw'}`,
+						state.boundaryRadius
+					);
 				}
 			}
 		}
 		if (state.activeTool === 'lines' && state.drawing) {
 			const previous = state.linePoints.at(-1);
-			if (!previous || Math.hypot(point.x - previous.x, point.y - previous.y) >= 8) { state.linePoints.push(point); schedulePathPreview([...state.linePoints], `${state.lineType}.${state.lineMode}`, state.lineRadius); }
+			if (!previous || Math.hypot(point.x - previous.x, point.y - previous.y) >= 8) {
+				state.linePoints.push(point);
+				schedulePathPreview(
+					[...state.linePoints],
+					`${state.lineType}.${state.lineMode}`,
+					state.lineRadius
+				);
+			}
 		}
-		if (state.activeTool === 'text' && state.draggingText) { state.textDragPoint = point; renderOverlay(); }
+		if (state.activeTool === 'text' && state.draggingText) {
+			state.textDragPoint = point;
+			renderOverlay();
+		}
 		if (state.activeTool === 'icons' && state.drawing && iconBrushKind()) appendIconGesture(point);
 	});
 
 	async function finishPointer() {
-		const terrainFinish = state.activeTool === 'terrain' && state.drawing ? finishTerrainGesture() : null;
+		const terrainFinish =
+			state.activeTool === 'terrain' && state.drawing ? finishTerrainGesture() : null;
 		const iconFinish = state.activeTool === 'icons' && state.drawing ? finishIconGesture() : null;
 		if (state.activeTool === 'terrain' || state.activeTool === 'icons') state.drawing = false;
 		if (state.activeTool === 'provinces' && state.drawing) {
@@ -2664,18 +3199,24 @@
 		renderOverlay();
 	});
 	canvas.addEventListener('contextmenu', (event) => event.preventDefault());
-	canvas.addEventListener('wheel', (event) => {
-		if (!state.metadata || !map.width) return;
-		event.preventDefault();
-		zoomAt(event.deltaY < 0 ? 1.1 : 0.9, event.clientX, event.clientY);
-	}, { passive: false });
+	canvas.addEventListener(
+		'wheel',
+		(event) => {
+			if (!state.metadata || !map.width) return;
+			event.preventDefault();
+			zoomAt(event.deltaY < 0 ? 1.1 : 0.9, event.clientX, event.clientY);
+		},
+		{ passive: false }
+	);
 
 	function isTextEditingTarget(target) {
 		if (!(target instanceof Element)) return false;
 		if (target.isContentEditable) return true;
 		if (target instanceof HTMLTextAreaElement) return true;
 		if (!(target instanceof HTMLInputElement)) return false;
-		return !['button', 'checkbox', 'color', 'file', 'radio', 'range', 'reset', 'submit'].includes(target.type);
+		return !['button', 'checkbox', 'color', 'file', 'radio', 'range', 'reset', 'submit'].includes(
+			target.type
+		);
 	}
 
 	function matchesPhysicalShortcut(event, code, fallbackKeys = []) {
@@ -2692,36 +3233,48 @@
 		return null;
 	}
 
-	window.addEventListener('keydown', (event) => {
-		const commandKey = event.ctrlKey || event.metaKey;
-		const editingText = isTextEditingTarget(event.target);
-		if (commandKey && matchesPhysicalShortcut(event, 'KeyS', ['s', 'ы'])) {
-			event.preventDefault();
-			void saveProject();
-			return;
-		}
-		const historyAction = commandKey && !editingText ? historyShortcutAction(event) : null;
-		if (historyAction) {
-			event.preventDefault();
-			void applyHistory(historyAction);
-			return;
-		}
-		if (editingText || event.target instanceof HTMLSelectElement) return;
-		if (event.code === 'Space') { state.space = true; event.preventDefault(); }
-		const step = event.shiftKey ? 72 : 32;
-		if (event.code === 'ArrowUp' || event.code === 'KeyW') panBy(0, step);
-		if (event.code === 'ArrowDown' || event.code === 'KeyS') panBy(0, -step);
-		if (event.code === 'ArrowLeft' || event.code === 'KeyA') panBy(step, 0);
-		if (event.code === 'ArrowRight' || event.code === 'KeyD') panBy(-step, 0);
-	}, { capture: true });
+	window.addEventListener(
+		'keydown',
+		(event) => {
+			const commandKey = event.ctrlKey || event.metaKey;
+			const editingText = isTextEditingTarget(event.target);
+			if (commandKey && matchesPhysicalShortcut(event, 'KeyS', ['s', 'ы'])) {
+				event.preventDefault();
+				void saveProject();
+				return;
+			}
+			const historyAction = commandKey && !editingText ? historyShortcutAction(event) : null;
+			if (historyAction) {
+				event.preventDefault();
+				void applyHistory(historyAction);
+				return;
+			}
+			if (editingText || event.target instanceof HTMLSelectElement) return;
+			if (event.code === 'Space') {
+				state.space = true;
+				event.preventDefault();
+			}
+			const step = event.shiftKey ? 72 : 32;
+			if (event.code === 'ArrowUp' || event.code === 'KeyW') panBy(0, step);
+			if (event.code === 'ArrowDown' || event.code === 'KeyS') panBy(0, -step);
+			if (event.code === 'ArrowLeft' || event.code === 'KeyA') panBy(step, 0);
+			if (event.code === 'ArrowRight' || event.code === 'KeyD') panBy(-step, 0);
+		},
+		{ capture: true }
+	);
 
-	window.addEventListener('keyup', (event) => { if (event.code === 'Space') state.space = false; });
+	window.addEventListener('keyup', (event) => {
+		if (event.code === 'Space') state.space = false;
+	});
 	window.addEventListener('blur', () => {
 		state.space = false;
 		state.panning = false;
 		canvas.classList.remove('is-panning');
 	});
-	window.addEventListener('resize', () => { if (!state.hasFit) fit(); else applyTransform(); });
+	window.addEventListener('resize', () => {
+		if (!state.hasFit) fit();
+		else applyTransform();
+	});
 	window.addEventListener('storage', (event) => {
 		if (event.key === THEME_STORAGE_KEY) applyTheme(event.newValue, { persist: false });
 	});

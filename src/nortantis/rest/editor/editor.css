@@ -301,14 +301,38 @@ svg:not(.map-overlay) {
 	animation-delay: calc(var(--spark-index) * -0.31s);
 }
 
-.app-image-loading-spark:nth-child(1) { left: 18%; top: 54%; }
-.app-image-loading-spark:nth-child(2) { left: 27%; top: 22%; }
-.app-image-loading-spark:nth-child(3) { left: 48%; top: 12%; }
-.app-image-loading-spark:nth-child(4) { right: 24%; top: 25%; }
-.app-image-loading-spark:nth-child(5) { right: 15%; top: 52%; }
-.app-image-loading-spark:nth-child(6) { right: 28%; bottom: 17%; }
-.app-image-loading-spark:nth-child(7) { left: 42%; bottom: 10%; }
-.app-image-loading-spark:nth-child(8) { left: 19%; bottom: 22%; }
+.app-image-loading-spark:nth-child(1) {
+	left: 18%;
+	top: 54%;
+}
+.app-image-loading-spark:nth-child(2) {
+	left: 27%;
+	top: 22%;
+}
+.app-image-loading-spark:nth-child(3) {
+	left: 48%;
+	top: 12%;
+}
+.app-image-loading-spark:nth-child(4) {
+	right: 24%;
+	top: 25%;
+}
+.app-image-loading-spark:nth-child(5) {
+	right: 15%;
+	top: 52%;
+}
+.app-image-loading-spark:nth-child(6) {
+	right: 28%;
+	bottom: 17%;
+}
+.app-image-loading-spark:nth-child(7) {
+	left: 42%;
+	bottom: 10%;
+}
+.app-image-loading-spark:nth-child(8) {
+	left: 19%;
+	bottom: 22%;
+}
 
 .app-image-loading-progress-row {
 	display: grid;
@@ -367,14 +391,28 @@ svg:not(.map-overlay) {
 }
 
 @keyframes app-image-loader-levitate {
-	0%, 100% { transform: translateY(7px); }
-	50% { transform: translateY(-8px); }
+	0%,
+	100% {
+		transform: translateY(7px);
+	}
+	50% {
+		transform: translateY(-8px);
+	}
 }
 
 @keyframes app-image-loader-spark {
-	0%, 100% { transform: translateY(10px) scale(0.55); opacity: 0; }
-	35% { opacity: 0.95; }
-	65% { transform: translateY(-14px) scale(1); opacity: 0.8; }
+	0%,
+	100% {
+		transform: translateY(10px) scale(0.55);
+		opacity: 0;
+	}
+	35% {
+		opacity: 0.95;
+	}
+	65% {
+		transform: translateY(-14px) scale(1);
+		opacity: 0.8;
+	}
 }
 
 .tool-rail {
@@ -766,8 +804,7 @@ input[type='color'] {
 	border: 1px solid rgba(255, 233, 169, 0.45);
 	border-radius: 9px;
 	background:
-		linear-gradient(to top, #000, transparent),
-		linear-gradient(to right, #fff, transparent),
+		linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, transparent),
 		hsl(var(--picker-hue), 100%, 50%);
 	box-shadow:
 		inset 0 0 0 1px rgba(0, 0, 0, 0.16),
@@ -884,8 +921,7 @@ input[type='checkbox'] {
 	border-radius: 5px;
 	color: var(--wine-dark);
 	background:
-		linear-gradient(180deg, rgba(255, 242, 201, 0.14), rgba(216, 139, 53, 0.06)),
-		var(--field);
+		linear-gradient(180deg, rgba(255, 242, 201, 0.14), rgba(216, 139, 53, 0.06)), var(--field);
 	box-shadow:
 		inset 0 0 0 1px rgba(255, 233, 169, 0.06),
 		0 2px 7px rgba(0, 0, 0, 0.16);
@@ -1290,7 +1326,6 @@ input[type='range']::-moz-range-thumb {
 	box-shadow: 0 12px 32px var(--shadow);
 }
 
-
 /* Стилизованный выбор типа надписи с превью реального шрифта карты. */
 .text-type-field {
 	position: relative;
@@ -1332,8 +1367,7 @@ input[type='range']::-moz-range-thumb {
 	text-align: left;
 	background:
 		radial-gradient(circle at 100% 0, rgba(216, 139, 53, 0.13), transparent 48%),
-		linear-gradient(180deg, rgba(250, 249, 217, 0.07), rgba(0, 0, 0, 0.14)),
-		var(--field);
+		linear-gradient(180deg, rgba(250, 249, 217, 0.07), rgba(0, 0, 0, 0.14)), var(--field);
 	box-shadow:
 		inset 0 0 0 1px rgba(255, 233, 169, 0.04),
 		0 8px 20px rgba(0, 0, 0, 0.12);
@@ -1349,8 +1383,7 @@ input[type='range']::-moz-range-thumb {
 	border-color: var(--gold);
 	background:
 		radial-gradient(circle at 100% 0, rgba(216, 139, 53, 0.22), transparent 50%),
-		linear-gradient(180deg, rgba(114, 34, 42, 0.22), rgba(0, 0, 0, 0.18)),
-		var(--field);
+		linear-gradient(180deg, rgba(114, 34, 42, 0.22), rgba(0, 0, 0, 0.18)), var(--field);
 	box-shadow:
 		0 0 0 3px rgba(216, 139, 53, 0.12),
 		0 10px 26px rgba(0, 0, 0, 0.2);
@@ -1581,7 +1614,6 @@ input[type='range']::-moz-range-thumb {
 	}
 }
 
-
 @media (prefers-reduced-motion: reduce) {
 	*,
 	*::before,
@@ -1592,7 +1624,6 @@ input[type='range']::-moz-range-thumb {
 		transition-duration: 0.01ms !important;
 	}
 }
-
 
 /* Theme toggle matches the compact session-bar control from the main application. */
 .theme-toggle,
@@ -1694,7 +1725,11 @@ input[type='range']::-moz-range-thumb {
 }
 
 :root[data-theme='light'] .workspace-empty {
-	background: radial-gradient(circle at center, rgba(255, 249, 222, 0.88), rgba(222, 184, 119, 0.96));
+	background: radial-gradient(
+		circle at center,
+		rgba(255, 249, 222, 0.88),
+		rgba(222, 184, 119, 0.96)
+	);
 }
 
 :root[data-theme='light'] .tool-panel,
@@ -1866,7 +1901,6 @@ input[type='range']::-moz-range-thumb {
 		0 10px 26px rgba(105, 60, 29, 0.14);
 }
 
-
 :root[data-theme='light'] .app-image-loading-screen {
 	background:
 		radial-gradient(circle at 50% 42%, rgba(216, 139, 53, 0.2), transparent 35%),
@@ -1891,7 +1925,6 @@ input[type='range']::-moz-range-thumb {
 :root[data-theme='light'] .generation-progress > span {
 	background: linear-gradient(90deg, var(--copper), var(--gold));
 }
-
 
 :root[data-theme='light'] .editor-color-picker-trigger {
 	color: var(--text);
@@ -1938,10 +1971,16 @@ input[type='range']::-moz-range-thumb {
 	background: rgba(159, 49, 40, 0.08);
 }
 
-
 /* Clean, compact editor chrome. */
 :root {
-	font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+	font-family:
+		Inter,
+		ui-sans-serif,
+		system-ui,
+		-apple-system,
+		BlinkMacSystemFont,
+		'Segoe UI',
+		sans-serif;
 	--panel: rgba(19, 12, 11, 0.94);
 	--panel-strong: rgba(9, 5, 5, 0.98);
 	--card: rgba(255, 255, 255, 0.055);
@@ -1956,9 +1995,12 @@ input[type='range']::-moz-range-thumb {
 	background:
 		linear-gradient(rgba(255, 255, 255, 0.018) 1px, transparent 1px),
 		linear-gradient(90deg, rgba(255, 255, 255, 0.018) 1px, transparent 1px),
-		radial-gradient(circle at 24% 8%, rgba(216, 139, 53, 0.08), transparent 34%),
-		#080403;
-	background-size: 28px 28px, 28px 28px, auto, auto;
+		radial-gradient(circle at 24% 8%, rgba(216, 139, 53, 0.08), transparent 34%), #080403;
+	background-size:
+		28px 28px,
+		28px 28px,
+		auto,
+		auto;
 }
 
 .tool-rail {
@@ -1981,7 +2023,9 @@ input[type='range']::-moz-range-thumb {
 }
 
 .tool-icon.active {
-	box-shadow: inset 3px 0 0 var(--gold), 0 6px 18px rgba(0, 0, 0, 0.22);
+	box-shadow:
+		inset 3px 0 0 var(--gold),
+		0 6px 18px rgba(0, 0, 0, 0.22);
 }
 
 .tool-panel {
@@ -1993,7 +2037,6 @@ input[type='range']::-moz-range-thumb {
 	opacity: 0.18;
 }
 
-
 .session-bar {
 	gap: 6px;
 	min-height: 58px;
@@ -2002,7 +2045,7 @@ input[type='range']::-moz-range-thumb {
 }
 
 .session-title strong {
-	font-family: Georgia, "Times New Roman", serif;
+	font-family: Georgia, 'Times New Roman', serif;
 	font-size: 14px;
 }
 
@@ -2044,7 +2087,7 @@ input[type='range']::-moz-range-thumb {
 }
 
 .tool-view h2 {
-	font-family: Georgia, "Times New Roman", serif;
+	font-family: Georgia, 'Times New Roman', serif;
 	font-size: 18px;
 	letter-spacing: 0.01em;
 }
@@ -2152,7 +2195,11 @@ select {
 		linear-gradient(90deg, rgba(108, 45, 33, 0.035) 1px, transparent 1px),
 		radial-gradient(circle at 20% 10%, rgba(216, 139, 53, 0.12), transparent 34%),
 		linear-gradient(180deg, #fff4cb, #e8c487);
-	background-size: 28px 28px, 28px 28px, auto, auto;
+	background-size:
+		28px 28px,
+		28px 28px,
+		auto,
+		auto;
 }
 
 :root[data-theme='light'] .canvas-controls {
@@ -2178,7 +2225,6 @@ select {
 	}
 }
 
-
 .support-view {
 	display: grid;
 	align-content: start;
@@ -2194,7 +2240,9 @@ select {
 	border-radius: 10px;
 	background: color-mix(in srgb, var(--panel) 72%, transparent);
 	color: var(--text);
-	transition: border-color .14s, background .14s;
+	transition:
+		border-color 0.14s,
+		background 0.14s;
 }
 
 .support-contact:hover,
