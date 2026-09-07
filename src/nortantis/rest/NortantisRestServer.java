@@ -737,11 +737,6 @@ public class NortantisRestServer
 			}
 			Files.write(project, projectBytes);
 			MapSettings settings = new MapSettings(project.toString());
-			String title = readMapTitle(exchange);
-			if (title != null && !title.isBlank())
-			{
-				NameCreator.forcedTitle.set(title);
-			}
 			ImageCache.clear();
 			MapParts mapParts = sessionId == null ? null : new MapParts();
 			Image result = new MapCreator().createMap(settings, maxDimensions, mapParts);
