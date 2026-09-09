@@ -1,0 +1,33 @@
+{
+	"compilerOptions": {
+		"target": "ES2022",
+		"module": "none",
+		"lib": ["ES2022", "DOM", "WebWorker"],
+		"strict": true,
+		"skipLibCheck": true,
+		"removeComments": false,
+		"outFile": "../nortantis-client-renderer.js"
+	},
+	"files": [
+		"types.ts",
+		"geometry.ts",
+		"java-random.ts",
+		"project-runtime.ts",
+		"raster-image.ts",
+		"image-helper-port.ts",
+		"java-parity.ts",
+		"curve-creator-port.ts",
+		"stroke-port.ts",
+		"operation-journal.ts",
+		"renderer-document.ts",
+		"road-drawer-port.ts",
+		"river-drawer-port.ts",
+		"icon-drawer-port.ts",
+		"text-drawer-port.ts",
+		"map-creator-port.ts",
+		"pixi-compositor.ts",
+		"brush-ghost.ts",
+		"render-worker.ts",
+		"nortantis-client-renderer.ts"
+	]
+}

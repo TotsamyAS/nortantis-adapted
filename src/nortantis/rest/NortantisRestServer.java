@@ -8,6 +8,7 @@ import nortantis.Background;
 import nortantis.BorderPosition;
 import nortantis.IconType;
 import nortantis.IconDrawer;
+import nortantis.IconDrawTask;
 import nortantis.GraphRiver;
 import nortantis.LandShape;
 import nortantis.MapCreator;
@@ -17,9 +18,11 @@ import nortantis.NameCreator;
 import nortantis.NameLanguagePack;
 import nortantis.Region;
 import nortantis.SettingsGenerator;
+import nortantis.Stroke;
 import nortantis.TextDrawer;
 import nortantis.TextType;
 import nortantis.WorldGraph;
+import java.util.stream.Collectors;
 import nortantis.editor.CenterEdit;
 import nortantis.editor.CenterIcon;
 import nortantis.editor.CenterIconType;
@@ -32,6 +35,7 @@ import nortantis.editor.RiverPathNode;
 import nortantis.editor.Road;
 import nortantis.editor.RoadPathNode;
 import nortantis.geom.Dimension;
+import nortantis.geom.IntDimension;
 import nortantis.geom.IntRectangle;
 import nortantis.geom.Point;
 import nortantis.geom.RotatedRectangle;
@@ -63,6 +67,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.ArrayDeque;
 import java.util.Base64;
 import java.util.Comparator;
@@ -95,6 +100,9 @@ public class NortantisRestServer
 	private static final String GESTURE_BATCH_LOG_PREFIX = "[nortantis-gesture-batch]";
 	private static final String PATCH_PIPELINE_LOG_PREFIX = "[nortantis-patch-pipeline]";
 	private static final int MAX_TERRAIN_STROKE_POINTS = 2048;
+	private static final int MAX_EDITOR_OPERATION_BATCH = 128;
+	private static final int MAX_EDITOR_OPERATION_JOURNAL = 512;
+	private static final String OPERATION_LOG_PREFIX = "[nortantis-operation]";
 	private static final ConcurrentHashMap<String, Boolean> SERVICE_LOGGING = new ConcurrentHashMap<>();
 	private static final ConcurrentHashMap<String, EditorSession> EDITOR_SESSIONS = new ConcurrentHashMap<>();
 
@@ -111,6 +119,8 @@ public class NortantisRestServer
 		server.createContext("/health", NortantisRestServer::health);
 		server.createContext("/api/editor/session/open-stream", NortantisRestServer::editorSessionOpenStream);
 		server.createContext("/api/editor/session/edit", NortantisRestServer::editProject);
+		server.createContext("/api/editor/session/operations", NortantisRestServer::editorSessionOperations);
+		server.createContext("/api/editor/session/render", NortantisRestServer::editorSessionRender);
 		server.createContext("/api/editor/session/project", NortantisRestServer::editorSessionProject);
 		server.createContext("/api/editor/session/generate-stream", NortantisRestServer::editorSessionGenerateStream);
 		server.createContext("/api/editor/session/region-color", NortantisRestServer::regionColor);
@@ -119,6 +129,7 @@ public class NortantisRestServer
 		server.createContext("/api/editor/session/history", NortantisRestServer::editorSessionHistory);
 		server.createContext("/api/editor/session/path-preview", NortantisRestServer::editorSessionPathPreview);
 		server.createContext("/api/editor/session/topology", NortantisRestServer::editorSessionTopology);
+		server.createContext("/api/editor/session/render-model", NortantisRestServer::editorSessionRenderModel);
 		server.createContext("/api/editor/assets/icons", NortantisRestServer::iconAssets);
 		server.createContext("/api/editor/assets/icon-preview", NortantisRestServer::iconPreview);
 		server.createContext("/api/projects/default", NortantisRestServer::defaultProject);
@@ -151,6 +162,11 @@ public class NortantisRestServer
 		else if ("/editor/editor.js".equals(path))
 		{
 			resource = "/nortantis/rest/editor/editor.js";
+			contentType = "text/javascript; charset=utf-8";
+		}
+		else if ("/editor/nortantis-client-renderer.js".equals(path))
+		{
+			resource = "/nortantis/rest/editor/nortantis-client-renderer.js";
 			contentType = "text/javascript; charset=utf-8";
 		}
 		else if ("/editor/loadscreen_small.png".equals(path))
@@ -274,9 +290,14 @@ public class NortantisRestServer
 			{
 				throw new IllegalArgumentException("Missing editor session");
 			}
+			boolean acknowledgeJournal = Boolean.TRUE.equals(input.get("acknowledgeJournal"));
 			synchronized (session)
 			{
 				session.settings.writeToFile(project.toString());
+				if (acknowledgeJournal)
+				{
+					session.operationJournal.clear();
+				}
 			}
 			String result = "{\"ok\":true,\"projectBase64\":\"" + Base64.getEncoder().encodeToString(Files.readAllBytes(project)) + "\",\"metadata\":" + sessionMetadataJson(session) + "}";
 			if (isToolLoggingEnabled(ToolLog.SAVE_EXPORT))
@@ -317,14 +338,21 @@ public class NortantisRestServer
 				throw new IllegalArgumentException("Invalid editor history request");
 			}
 			boolean changed;
+			boolean clientRender = Boolean.TRUE.equals(input.get("clientRender"));
+			String result;
 			synchronized (session)
 			{
-				changed = restoreEditorHistory(session, action);
+				changed = restoreEditorHistory(session, action, clientRender);
+				result = "{\"ok\":true,\"changed\":" + changed
+						+ ",\"canUndo\":" + session.canUndo()
+						+ ",\"canRedo\":" + session.canRedo()
+						+ ",\"revision\":" + session.revision
+						+ ",\"metadata\":" + sessionMetadataJson(session)
+						+ (clientRender ? ",\"renderDelta\":" + renderDeltaJson(session,
+								session.mapParts.graph.centers.stream().map(center -> center.index).collect(Collectors.toSet()),
+								Set.of("terrain.stroke", "road.draw", "river.draw", "text.update"))
+								: ",\"previewBase64\":\"" + imageToBase64(session.map, ".png") + "\"") + "}";
 			}
-			String result = "{\"ok\":true,\"changed\":" + changed
-					+ ",\"canUndo\":" + session.canUndo()
-					+ ",\"canRedo\":" + session.canRedo()
-					+ ",\"previewBase64\":\"" + imageToBase64(session.map, ".png") + "\",\"metadata\":" + sessionMetadataJson(session) + "}";
 			send(exchange, 200, "application/json", result.getBytes(StandardCharsets.UTF_8));
 		}
 		catch (Exception ex)
@@ -373,6 +401,45 @@ public class NortantisRestServer
 				toolLog(ToolLog.TOPOLOGY, "response:error", "durationMs", elapsedMs(startedAt), "error", ex.toString());
 			}
 			send(exchange, 400, "application/json", ("{\"ok\":false,\"error\":\"" + escape(ex.getMessage()) + "\"}").getBytes(StandardCharsets.UTF_8));
+		}
+	}
+
+
+	private static void editorSessionRenderModel(HttpExchange exchange) throws IOException
+	{
+		long startedAt = System.nanoTime();
+		if (!exchange.getRequestMethod().equals("POST"))
+		{
+			send(exchange, 405, "application/json", "{\"ok\":false}".getBytes(StandardCharsets.UTF_8));
+			return;
+		}
+		try
+		{
+			JSONObject input = readJsonBody(exchange);
+			String sessionId = input.get("sessionId") instanceof String ? ((String) input.get("sessionId")).trim() : "";
+			EditorSession session = EDITOR_SESSIONS.get(sessionId);
+			if (session == null)
+			{
+				throw new IllegalArgumentException("Missing editor session");
+			}
+			String result;
+			synchronized (session)
+			{
+				result = renderModelJson(session, true);
+			}
+			if (isServiceLoggingEnabled("CLIENT_RENDERER_LOGGING"))
+			{
+				writeToolLog("[nortantis-client-render-model]", "snapshot:success", "sessionId", sessionId, "durationMs", elapsedMs(startedAt), "responseChars", result.length());
+			}
+			send(exchange, 200, "application/json", result.getBytes(StandardCharsets.UTF_8));
+		}
+		catch (Exception ex)
+		{
+			if (isServiceLoggingEnabled("CLIENT_RENDERER_LOGGING"))
+			{
+				writeToolLog("[nortantis-client-render-model]", "snapshot:error", "durationMs", elapsedMs(startedAt), "error", ex.toString());
+			}
+			send(exchange, 500, "application/json", ("{\"ok\":false,\"error\":\"" + escape(ex.getMessage()) + "\"}").getBytes(StandardCharsets.UTF_8));
 		}
 	}
 
@@ -771,6 +838,221 @@ public class NortantisRestServer
 	}
 
 
+
+	private static void editorSessionOperations(HttpExchange exchange) throws IOException
+	{
+		if (!exchange.getRequestMethod().equals("POST"))
+		{
+			send(exchange, 405, "application/json", "{\"ok\":false}".getBytes(StandardCharsets.UTF_8));
+			return;
+		}
+		long startedAt = System.nanoTime();
+		try
+		{
+			JSONObject input = readJsonBody(exchange);
+			String sessionId = input.get("sessionId") instanceof String ? ((String) input.get("sessionId")).trim() : "";
+			JSONArray operations = input.get("operations") instanceof JSONArray ? (JSONArray) input.get("operations") : null;
+			boolean clientRender = Boolean.TRUE.equals(input.get("clientRender"));
+			boolean returnPreview = !clientRender && readReturnPreview(input);
+			if (sessionId.isBlank() || operations == null || operations.isEmpty() || operations.size() > MAX_EDITOR_OPERATION_BATCH)
+			{
+				throw new IllegalArgumentException("Invalid editor operation batch");
+			}
+			EditorSession session = EDITOR_SESSIONS.get(sessionId);
+			if (session == null)
+			{
+				throw new IllegalArgumentException("Missing editor session");
+			}
+			long revision;
+			long renderedRevision;
+			int appliedCount = 0;
+			String fullPreviewBase64 = null;
+			List<IncrementalPreview> previews = new ArrayList<>();
+			Set<Integer> geometryIds = new HashSet<>();
+			Set<String> commandTypes = new HashSet<>();
+			synchronized (session)
+			{
+				JSONObject firstCommand = (JSONObject) operations.get(0);
+				MapSettings before = session.prepareHistory(firstCommand);
+				JSONObject lastCommand = null;
+				for (Object rawOperation : operations)
+				{
+					if (!(rawOperation instanceof JSONObject))
+					{
+						throw new IllegalArgumentException("Invalid editor operation");
+					}
+					JSONObject command = (JSONObject) rawOperation;
+					String commandType = command.get("type") instanceof String ? (String) command.get("type") : "";
+					commandTypes.add(commandType);
+					if (!isIncrementalCommand(command))
+					{
+						throw new IllegalArgumentException("Unsupported editor operation: " + command.get("type"));
+					}
+					logEditorOperation(command, "batch:apply:start", "sessionId", sessionId, "batchIndex", appliedCount, "returnPreview", returnPreview);
+					try
+					{
+						if (returnPreview && isRegionColorCommand(command) && !session.settings.drawRegionColors)
+						{
+							session = applyFirstRegionPaint(sessionId, command, session);
+							if (returnPreview)
+							{
+								fullPreviewBase64 = imageToBase64(session.map, ".png");
+								previews.clear();
+							}
+						}
+						else
+						{
+							IncrementalEditResult editResult = applyIncrementalEdit(session.settings, command, session, returnPreview, !returnPreview);
+							IncrementalPreview preview = editResult.preview();
+							geometryIds.addAll(editResult.changedCenterIds());
+							if (preview != null)
+							{
+								previews.add(preview);
+							}
+						}
+					}
+					catch (Exception ex)
+					{
+						logEditorOperation(command, "batch:apply:error", "sessionId", sessionId, "batchIndex", appliedCount, "error", ex.toString());
+						throw ex;
+					}
+					appliedCount++;
+					lastCommand = command;
+					session.revision++;
+					session.recordOperation(command);
+					logEditorOperation(command, "batch:apply:success", "sessionId", sessionId, "revision", session.revision);
+				}
+				if (lastCommand != null)
+				{
+					session.commitHistory(before, lastCommand);
+				}
+				if (returnPreview && (fullPreviewBase64 != null || !previews.isEmpty()))
+				{
+					session.renderedRevision = session.revision;
+				}
+				revision = session.revision;
+				renderedRevision = session.renderedRevision;
+			}
+			String metadata;
+			synchronized (session)
+			{
+				metadata = sessionMetadataJson(session);
+			}
+			String renderDelta = null;
+			if (clientRender)
+			{
+				synchronized (session)
+				{
+					renderDelta = renderDeltaJson(session, geometryIds, commandTypes);
+				}
+			}
+			if (isToolLoggingEnabled(ToolLog.OPERATION_BATCH))
+			{
+				toolLog(ToolLog.OPERATION_BATCH, "batch:success", "sessionId", sessionId, "operationCount", appliedCount, "revision", revision, "renderedRevision", renderedRevision, "durationMs", elapsedMs(startedAt), "previewPatchCount", previews.size(), "hasFullPreview", fullPreviewBase64 != null);
+			}
+			String result = "{\"ok\":true,\"appliedCount\":" + appliedCount + ",\"revision\":" + revision + ",\"renderedRevision\":" + renderedRevision
+					+ (fullPreviewBase64 == null ? "" : ",\"previewBase64\":\"" + fullPreviewBase64 + "\"")
+					+ (previews.isEmpty() ? "" : ",\"previewPatches\":" + previewPatchesJson(previews))
+					+ (renderDelta == null ? "" : ",\"renderDelta\":" + renderDelta)
+					+ ",\"metadata\":" + metadata + "}";
+			send(exchange, 200, "application/json", result.getBytes(StandardCharsets.UTF_8));
+		}
+		catch (Exception ex)
+		{
+			if (isToolLoggingEnabled(ToolLog.OPERATION_BATCH))
+			{
+				toolLog(ToolLog.OPERATION_BATCH, "batch:error", "durationMs", elapsedMs(startedAt), "error", ex.toString());
+			}
+			send(exchange, 400, "application/json", ("{\"ok\":false,\"error\":\"" + escape(ex.getMessage()) + "\"}").getBytes(StandardCharsets.UTF_8));
+		}
+	}
+
+	private static void editorSessionRender(HttpExchange exchange) throws IOException
+	{
+		if (!exchange.getRequestMethod().equals("POST"))
+		{
+			send(exchange, 405, "application/json", "{\"ok\":false}".getBytes(StandardCharsets.UTF_8));
+			return;
+		}
+		long startedAt = System.nanoTime();
+		MapParts nextParts = null;
+		Image nextMap = null;
+		try
+		{
+			JSONObject input = readJsonBody(exchange);
+			String sessionId = input.get("sessionId") instanceof String ? ((String) input.get("sessionId")).trim() : "";
+			EditorSession session = EDITOR_SESSIONS.get(sessionId);
+			if (session == null)
+			{
+				throw new IllegalArgumentException("Missing editor session");
+			}
+			MapSettings snapshot;
+			Dimension maxDimensions;
+			long requestedRevision;
+			synchronized (session)
+			{
+				snapshot = session.settings.deepCopy();
+				maxDimensions = session.maxDimensions;
+				requestedRevision = session.revision;
+			}
+			if (isToolLoggingEnabled(ToolLog.CANONICAL_RENDER))
+			{
+				toolLog(ToolLog.CANONICAL_RENDER, "reconcile:start", "sessionId", sessionId, "revision", requestedRevision);
+			}
+			nextParts = new MapParts();
+			nextMap = new MapCreator().createMap(snapshot, maxDimensions, nextParts);
+			boolean accepted;
+			Image renderedMap = null;
+			long currentRevision;
+			synchronized (session)
+			{
+				currentRevision = session.revision;
+				accepted = currentRevision == requestedRevision;
+				if (accepted)
+				{
+					session.replaceRenderedState(snapshot, nextParts, nextMap, requestedRevision);
+					renderedMap = session.map;
+					nextParts = null;
+					nextMap = null;
+				}
+			}
+			String previewBase64 = renderedMap == null ? null : imageToBase64(renderedMap, ".png");
+			String metadata;
+			long responseRenderedRevision;
+			synchronized (session)
+			{
+				metadata = sessionMetadataJson(session);
+				responseRenderedRevision = session.renderedRevision;
+			}
+			if (isToolLoggingEnabled(ToolLog.CANONICAL_RENDER))
+			{
+				toolLog(ToolLog.CANONICAL_RENDER, accepted ? "reconcile:accepted" : "reconcile:stale", "sessionId", sessionId, "requestedRevision", requestedRevision, "currentRevision", currentRevision, "durationMs", elapsedMs(startedAt));
+			}
+			String result = "{\"ok\":true,\"stale\":" + (!accepted) + ",\"revision\":" + currentRevision + ",\"renderedRevision\":" + responseRenderedRevision
+					+ (previewBase64 == null ? "" : ",\"previewBase64\":\"" + previewBase64 + "\"") + ",\"metadata\":" + metadata + "}";
+			send(exchange, 200, "application/json", result.getBytes(StandardCharsets.UTF_8));
+		}
+		catch (Exception ex)
+		{
+			if (isToolLoggingEnabled(ToolLog.CANONICAL_RENDER))
+			{
+				toolLog(ToolLog.CANONICAL_RENDER, "reconcile:error", "durationMs", elapsedMs(startedAt), "error", ex.toString());
+			}
+			send(exchange, 500, "application/json", ("{\"ok\":false,\"error\":\"" + escape(ex.getMessage()) + "\"}").getBytes(StandardCharsets.UTF_8));
+		}
+		finally
+		{
+			if (nextMap != null)
+			{
+				nextMap.close();
+			}
+			if (nextParts != null)
+			{
+				nextParts.closeImages();
+			}
+		}
+	}
+
 	private static void editProject(HttpExchange exchange) throws IOException
 	{
 		if (!exchange.getRequestMethod().equals("POST"))
@@ -824,7 +1106,7 @@ public class NortantisRestServer
 				}
 				else
 				{
-					previewPatch = applyIncrementalEdit(settings, command, editSession, readReturnPreview(input));
+					previewPatch = applyIncrementalEdit(settings, command, editSession, readReturnPreview(input), false).preview();
 				}
 				editSession.commitHistory(historyBefore, command);
 			}
@@ -1215,6 +1497,18 @@ public class NortantisRestServer
 
 	private static void send(HttpExchange exchange, int status, String contentType, byte[] body) throws IOException
 	{
+		if (contentType.startsWith("application/json") && body.length > 4096)
+		{
+			exchange.getResponseHeaders().set("Vary", "Accept-Encoding");
+			String encoding = exchange.getRequestHeaders().getFirst("Accept-Encoding");
+			if (encoding != null && Arrays.stream(encoding.split(",")).map(String::trim).anyMatch(value -> value.equals("gzip")))
+			{
+				java.io.ByteArrayOutputStream compressed = new java.io.ByteArrayOutputStream();
+				try (java.util.zip.GZIPOutputStream gzip = new java.util.zip.GZIPOutputStream(compressed)) { gzip.write(body); }
+				body = compressed.toByteArray();
+				exchange.getResponseHeaders().set("Content-Encoding", "gzip");
+			}
+		}
 		exchange.getResponseHeaders().set("Content-Type", contentType);
 		exchange.getResponseHeaders().set("Access-Control-Allow-Origin", "*");
 		exchange.getResponseHeaders().set("Access-Control-Allow-Headers", "Content-Type, X-Nortantis-Session-Id, X-Nortantis-Max-Dimension, X-Nortantis-Export-Format, X-Nortantis-Map-Title-Base64, X-Nortantis-Icon-Type, X-Nortantis-Icon-Group, X-Nortantis-Icon-Name");
@@ -1319,16 +1613,31 @@ public class NortantisRestServer
 				+ session.map.getHeight() + ",\"borderPadding\":" + (borderPadding / resolution) + ",\"previewBorderPadding\":" + borderPadding
 				+ ",\"textStyles\":" + textStylesJson(session.settings)
 				+ ",\"canUndo\":" + session.canUndo() + ",\"canRedo\":" + session.canRedo()
+				+ ",\"revision\":" + session.revision + ",\"renderedRevision\":" + session.renderedRevision + ",\"operationJournalSize\":" + session.operationJournal.size()
 				+ ",\"logging\":" + clientLoggingJson()
-				+ ",\"capabilities\":{\"text\":true,\"landWaterBrush\":true,\"terrainStroke\":true,\"clientTopology\":true,\"jpgExport\":true,\"icons\":true,\"roads\":true,\"regions\":true}";
+				+ ",\"capabilities\":{\"text\":true,\"landWaterBrush\":true,\"terrainStroke\":true,\"clientTopology\":true,\"clientOperationJournal\":true,\"idleCanonicalRender\":true,\"jpgExport\":true,\"icons\":true,\"roads\":true,\"regions\":true}";
 	}
 
 	private static String clientLoggingJson()
 	{
-		return "{\"TOPOLOGY_LOGGING\":" + isServiceLoggingEnabled("TOPOLOGY_LOGGING")
-				+ ",\"OPTIMISTIC_RENDER_LOGGING\":" + isServiceLoggingEnabled("OPTIMISTIC_RENDER_LOGGING")
-				+ ",\"GESTURE_BATCH_LOGGING\":" + isServiceLoggingEnabled("GESTURE_BATCH_LOGGING")
-				+ ",\"PATCH_PIPELINE_LOGGING\":" + isServiceLoggingEnabled("PATCH_PIPELINE_LOGGING") + "}";
+		StringBuilder result = new StringBuilder("{\"TOPOLOGY_LOGGING\":").append(isServiceLoggingEnabled("TOPOLOGY_LOGGING"))
+				.append(",\"OPTIMISTIC_RENDER_LOGGING\":").append(isServiceLoggingEnabled("OPTIMISTIC_RENDER_LOGGING"))
+				.append(",\"GESTURE_BATCH_LOGGING\":").append(isServiceLoggingEnabled("GESTURE_BATCH_LOGGING"))
+				.append(",\"PATCH_PIPELINE_LOGGING\":").append(isServiceLoggingEnabled("PATCH_PIPELINE_LOGGING"))
+				.append(",\"OPERATION_BATCH_LOGGING\":").append(isServiceLoggingEnabled("OPERATION_BATCH_LOGGING"))
+				.append(",\"CANONICAL_RENDER_LOGGING\":").append(isServiceLoggingEnabled("CANONICAL_RENDER_LOGGING"))
+				.append(",\"CLIENT_RENDERER_LOGGING\":").append(isServiceLoggingEnabled("CLIENT_RENDERER_LOGGING"))
+				.append(",\"PIXI_RENDERER_LOGGING\":").append(isServiceLoggingEnabled("PIXI_RENDERER_LOGGING"))
+				.append(",\"BRUSH_GHOST_LOGGING\":").append(isServiceLoggingEnabled("BRUSH_GHOST_LOGGING"))
+				.append(",\"CLIENT_MAP_CREATOR_LOGGING\":").append(isServiceLoggingEnabled("CLIENT_MAP_CREATOR_LOGGING"))
+				.append(",\"CLIENT_IMAGE_HELPER_LOGGING\":").append(isServiceLoggingEnabled("CLIENT_IMAGE_HELPER_LOGGING"))
+				.append(",\"CLIENT_ICON_DRAWER_LOGGING\":").append(isServiceLoggingEnabled("CLIENT_ICON_DRAWER_LOGGING"))
+				.append(",\"JAVA_PARITY_LOGGING\":").append(isServiceLoggingEnabled("JAVA_PARITY_LOGGING"));
+		for (OperationLog operation : OperationLog.values())
+		{
+			result.append(",\"").append(operation.configKey).append("\":").append(isServiceLoggingEnabled(operation.configKey));
+		}
+		return result.append("}").toString();
 	}
 
 	private static String textStylesJson(MapSettings settings)
@@ -1598,9 +1907,27 @@ public class NortantisRestServer
 	private static Set<Integer> applyRepeatedBrushCommand(MapSettings settings, WorldGraph graph, JSONObject command, boolean sessionCoordinates, Integer sessionBorderPadding)
 	{
 		long startedAt = System.nanoTime();
-		List<Point> points = readStrokePoints(command);
 		String singleType = repeatedBrushSingleType(command);
 		Set<Integer> changed = new HashSet<>();
+		Set<Center> clientSelected = readClientCenters(command, graph);
+		if (!clientSelected.isEmpty() && "trees.stroke".equals(command.get("type")))
+		{
+			String artPack = command.get("artPack") instanceof String && !((String) command.get("artPack")).isBlank() ? (String) command.get("artPack") : settings.artPack;
+			String treeType = command.get("treeType") instanceof String ? ((String) command.get("treeType")).trim() : "";
+			if (treeType.isBlank()) throw new IllegalArgumentException("Missing tree type");
+			double density = command.get("density") instanceof Number ? ((Number) command.get("density")).doubleValue() : 0.5;
+			for (Center center : clientSelected)
+			{
+				CenterEdit edit = settings.edits.centerEdits.get(center.index);
+				if (edit == null) edit = new CenterEdit(center.index, center.isWater, center.isLake, center.region != null ? center.region.id : null, null, null);
+				CenterTrees trees = new CenterTrees(artPack, treeType, Math.max(0.1, Math.min(1.0, density)), center.treeSeed);
+				settings.edits.centerEdits.put(edit.index, new CenterEdit(edit.index, edit.isWater, edit.isLake, edit.regionId, edit.icon, trees));
+				changed.add(center.index);
+			}
+			settings.edits.hasIconEdits = true;
+			return changed;
+		}
+		List<Point> points = readStrokePoints(command);
 		for (Point point : points)
 		{
 			JSONObject single = new JSONObject();
@@ -1642,6 +1969,34 @@ public class NortantisRestServer
 		return points;
 	}
 
+
+	private static Set<Center> readClientCenters(JSONObject command, WorldGraph graph)
+	{
+		return readClientCenters(command, "clientCenterIds", graph);
+	}
+
+	private static Set<Center> readClientCenters(JSONObject command, String key, WorldGraph graph)
+	{
+		Set<Center> selected = new HashSet<>();
+		if (!(command.get(key) instanceof JSONArray rawIds))
+		{
+			return selected;
+		}
+		for (Object value : rawIds)
+		{
+			if (!(value instanceof Number))
+			{
+				continue;
+			}
+			int index = ((Number) value).intValue();
+			if (index >= 0 && index < graph.centers.size())
+			{
+				selected.add(graph.centers.get(index));
+			}
+		}
+		return selected;
+	}
+
 	private static void applyTerrainCommand(MapSettings settings, JSONObject command)
 	{
 		long startedAt = System.nanoTime();
@@ -1657,6 +2012,17 @@ public class NortantisRestServer
 			settings.edits.initializeCenterEdits(graph.centers);
 		}
 		Set<Integer> changedIds = new HashSet<>();
+		Set<Center> clientSelected = readClientCenters(command, graph);
+		if (!clientSelected.isEmpty())
+		{
+			for (Center center : clientSelected)
+			{
+				Integer regionIdToExpand = "land".equals(mode) ? findNearestRegionId(settings, graph, center.loc) : null;
+				changedIds.add(center.index);
+				applyCenterTerrainEdit(settings, center, mode, regionIdToExpand);
+			}
+			return;
+		}
 		for (Point commandPoint : commandPoints)
 		{
 			Point point = new Point(commandPoint.x * resolution - borderPadding, commandPoint.y * resolution - borderPadding);
@@ -1722,7 +2088,7 @@ public class NortantisRestServer
 		return new Point(x, y);
 	}
 
-	private static IncrementalPreview applyIncrementalEdit(MapSettings persistedSettings, JSONObject command, EditorSession session, boolean returnPreview) throws IOException
+	private static IncrementalEditResult applyIncrementalEdit(MapSettings persistedSettings, JSONObject command, EditorSession session, boolean returnPreview, boolean synchronizeGeometry) throws IOException
 	{
 		long startedAt = System.nanoTime();
 		synchronized (session)
@@ -1799,7 +2165,7 @@ public class NortantisRestServer
 				{
 					textLog("incremental:redraw", "durationMs", elapsedMs(startedAt), "changedCount", changedIds.size(), "textBounds", changedText.size(), "command", command);
 				}
-				return returnPreview ? createIncrementalPreview(session.map, updateBounds) : null;
+				return new IncrementalEditResult(returnPreview ? createIncrementalPreview(session.map, updateBounds) : null, changedIds);
 			}
 			else
 			{
@@ -1813,11 +2179,16 @@ public class NortantisRestServer
 
 			if (!returnPreview)
 			{
+				Set<Integer> geometryIds = changedIds;
+				if (synchronizeGeometry && !changedIds.isEmpty())
+				{
+					geometryIds = new MapCreator().synchronizeEditorGeometry(session.settings, session.mapParts, changedIds, null);
+				}
 				if (isBrushLoggingEnabled())
 				{
-					brushLog("incremental:settings-only", "durationMs", elapsedMs(startedAt), "changedCount", changedIds.size());
+					brushLog("incremental:client-render", "durationMs", elapsedMs(startedAt), "changedCount", changedIds.size(), "geometryCount", geometryIds.size());
 				}
-				return null;
+				return new IncrementalEditResult(null, geometryIds);
 			}
 
 			long redrawStartedAt = System.nanoTime();
@@ -1828,7 +2199,7 @@ public class NortantisRestServer
 				brushLog("incremental:success", "durationMs", elapsedMs(startedAt), "redrawAndEncodeMs", elapsedMs(redrawStartedAt), "selectedCount", changedIds.size(), "mapWidth", session.map.getWidth(),
 						"mapHeight", session.map.getHeight(), "patchWidth", updateBounds == null ? 0 : updateBounds.width, "patchHeight", updateBounds == null ? 0 : updateBounds.height);
 			}
-			return preview;
+			return new IncrementalEditResult(preview, changedIds);
 		}
 	}
 
@@ -1858,6 +2229,26 @@ public class NortantisRestServer
 	private static String rectangleJson(IntRectangle bounds)
 	{
 		return "{\"x\":" + bounds.x + ",\"y\":" + bounds.y + ",\"width\":" + bounds.width + ",\"height\":" + bounds.height + "}";
+	}
+
+	private static String previewPatchesJson(List<IncrementalPreview> previews)
+	{
+		StringBuilder result = new StringBuilder("[");
+		boolean first = true;
+		for (IncrementalPreview preview : previews)
+		{
+			if (preview == null)
+			{
+				continue;
+			}
+			if (!first)
+			{
+				result.append(',');
+			}
+			first = false;
+			result.append("{\"previewPatchBase64\":\"").append(preview.base64()).append("\",\"previewPatch\":").append(rectangleJson(preview.bounds())).append('}');
+		}
+		return result.append(']').toString();
 	}
 
 	private static EditorSession applyFirstRegionPaint(String sessionId, JSONObject command, EditorSession previous) throws IOException
@@ -1916,6 +2307,19 @@ public class NortantisRestServer
 		List<Point> commandPoints = readTerrainCommandPoints(command);
 		Set<Integer> changedIds = new HashSet<>();
 		int selectionCount = 0;
+		Set<Center> clientSelected = readClientCenters(command, session.mapParts.graph);
+		if (!clientSelected.isEmpty())
+		{
+			selectionCount = clientSelected.size();
+			for (Center center : clientSelected)
+			{
+				Integer regionIdToExpand = "land".equals(mode) ? findNearestRegionId(session.settings, session.mapParts.graph, center.loc) : null;
+				changedIds.add(center.index);
+				applyCenterTerrainEdit(session.settings, center, mode, regionIdToExpand);
+				if (!sharedSettings) applyCenterTerrainEdit(persistedSettings, center, mode, regionIdToExpand);
+			}
+			return changedIds;
+		}
 		for (Point commandPoint : commandPoints)
 		{
 			Point point = new Point(commandPoint.x * resolution - borderPadding, commandPoint.y * resolution - borderPadding);
@@ -2024,7 +2428,8 @@ public class NortantisRestServer
 			Point point = readGraphPointScaled(settings, command, sessionCoordinates, sessionBorderPadding);
 			double resolution = settings.resolution == 0.0 ? 1.0 : settings.resolution;
 			double radius = command.get("radius") instanceof Number ? ((Number) command.get("radius")).doubleValue() * resolution : 48.0 * resolution;
-			Set<Center> selected = selectCentersForBrush(graph, point, radius);
+			Set<Center> selected = readClientCenters(command, graph);
+			if (selected.isEmpty()) selected = selectCentersForBrush(graph, point, radius);
 			Set<Integer> changed = new HashSet<>();
 			List<nortantis.editor.FreeIcon> removedIcons = settings.edits.freeIcons.doWithLockAndReturnResult(() ->
 			{
@@ -2103,7 +2508,8 @@ public class NortantisRestServer
 			Point point = readGraphPointScaled(settings, command, sessionCoordinates, sessionBorderPadding);
 			double resolution = settings.resolution == 0.0 ? 1.0 : settings.resolution;
 			double radius = command.get("radius") instanceof Number ? ((Number) command.get("radius")).doubleValue() * resolution : 0.0;
-			Set<Center> selected = radius > 0.0 ? selectCentersForBrush(graph, point, radius) : new HashSet<>();
+			Set<Center> selected = readClientCenters(command, graph);
+			if (selected.isEmpty() && radius > 0.0) selected = selectCentersForBrush(graph, point, radius);
 			if (selected.isEmpty())
 			{
 				Center closest = graph.findClosestCenter(point, true);
@@ -2232,6 +2638,22 @@ public class NortantisRestServer
 		if ("region.islands.lasso".equals(type))
 		{
 			long paintStartedAt = System.nanoTime();
+			Set<Center> clientSelected = readClientCenters(command, graph);
+			if (!clientSelected.isEmpty() && command.get("clientTargetRegionId") instanceof Number)
+			{
+				int targetRegionId = ((Number) command.get("clientTargetRegionId")).intValue();
+				for (Center center : clientSelected)
+				{
+					CenterEdit edit = settings.edits.centerEdits.get(center.index);
+					if (edit == null) edit = new CenterEdit(center.index, center.isWater, center.isLake, center.region != null ? center.region.id : null, null, null);
+					settings.edits.centerEdits.put(edit.index, new CenterEdit(edit.index, edit.isWater, edit.isLake, targetRegionId, edit.icon, edit.trees));
+				}
+				settings.drawRegionColors = true;
+				settings.edits.regionEdits.put(targetRegionId, new RegionEdit(targetRegionId, parseHexColor((String) command.get("color"))));
+				Set<Integer> changed = new HashSet<>();
+				addCentersAndNeighbors(changed, clientSelected);
+				return changed;
+			}
 			List<Point> lasso = closePolygon(readLineGraphPoints(settings, command, sessionCoordinates, sessionBorderPadding));
 			Set<Center> selected = selectLandComponentsFullyInsideLasso(settings, graph, lasso);
 			if (selected.isEmpty())
@@ -2265,6 +2687,22 @@ public class NortantisRestServer
 		if ("region.paint".equals(type))
 		{
 			long paintStartedAt = System.nanoTime();
+			Set<Center> clientSelected = readClientCenters(command, graph);
+			if (!clientSelected.isEmpty() && command.get("clientTargetRegionId") instanceof Number)
+			{
+				int targetRegionId = ((Number) command.get("clientTargetRegionId")).intValue();
+				for (Center selectedCenter : clientSelected)
+				{
+					CenterEdit centerEdit = settings.edits.centerEdits.get(selectedCenter.index);
+					if (centerEdit == null) centerEdit = new CenterEdit(selectedCenter.index, selectedCenter.isWater, selectedCenter.isLake, selectedCenter.region != null ? selectedCenter.region.id : null, null, null);
+					settings.edits.centerEdits.put(centerEdit.index, new CenterEdit(centerEdit.index, centerEdit.isWater, centerEdit.isLake, targetRegionId, centerEdit.icon, centerEdit.trees));
+				}
+				settings.drawRegionColors = true;
+				settings.edits.regionEdits.put(targetRegionId, new RegionEdit(targetRegionId, parseHexColor((String) command.get("color"))));
+				Set<Integer> changed = new HashSet<>();
+				addCentersAndNeighbors(changed, clientSelected);
+				return changed;
+			}
 			Point point = readGraphPointScaled(settings, command, sessionCoordinates, sessionBorderPadding);
 			Center center = graph.findClosestCenter(point, true);
 			if (center == null)
@@ -2348,7 +2786,8 @@ public class NortantisRestServer
 			Set<Integer> changed = new HashSet<>();
 			if ("region.boundary.draw".equals(type))
 			{
-				SnappedBoundary snapped = snapBoundaryToRegionEdges(settings, graph, line, radius);
+				SnappedBoundary snapped = snappedBoundaryFromClient(settings, graph, command);
+				if (snapped == null) snapped = snapBoundaryToRegionEdges(settings, graph, line, radius);
 				if (snapped == null || snapped.edges().isEmpty() || snapped.points().size() < 2)
 				{
 					throw new IllegalArgumentException("Boundary could not be snapped to a region edge path");
@@ -2356,7 +2795,9 @@ public class NortantisRestServer
 				List<Point> snappedRi = snapped.points().stream().map(point -> point.mult(1.0 / resolution)).toList();
 				double selectionRadius = Math.max(radius * 1.75, 42.0);
 				Set<Center> centersToRedraw = centersNearBoundaryLine(settings, graph, snapped.points(), selectionRadius);
-				BoundarySplit split = splitRegionAlongBoundary(settings, graph, snapped);
+				BoundarySplit split = command.get("clientCreatedRegionId") instanceof Number && command.get("clientSplitCenterIds") instanceof JSONArray
+						? applyClientBoundarySplit(settings, graph, snapped, command)
+						: splitRegionAlongBoundary(settings, graph, snapped);
 				centersToRedraw.addAll(split.centers());
 				if (isBordersLoggingEnabled())
 				{
@@ -2372,6 +2813,11 @@ public class NortantisRestServer
 				return changed;
 			}
 			int removedLines = 0;
+			Set<Integer> clientBoundaryEdgeIds = new HashSet<>();
+			if (command.get("clientBoundaryEdgeIds") instanceof JSONArray rawBoundaryEdgeIds)
+			{
+				for (Object value : rawBoundaryEdgeIds) if (value instanceof Number) clientBoundaryEdgeIds.add(((Number) value).intValue());
+			}
 			List<RegionBoundary> removed = new ArrayList<>();
 			for (RegionBoundary boundaryLine : settings.edits.regionBoundaryLines)
 			{
@@ -2385,8 +2831,10 @@ public class NortantisRestServer
 					boundaryGraphLine.add(node.getLoc().mult(settings.resolution == 0.0 ? 1.0 : settings.resolution));
 				}
 				Set<Edge> boundaryEdges = resolveBoundaryEdges(boundaryLine, graph, resolution);
-				boolean touched = boundaryEdges.stream().anyMatch(edge -> edge.v0 != null && edge.v1 != null && lineTouchesSegment(line, edge.v0.loc, edge.v1.loc, radius));
-				if (!touched)
+				boolean touched = !clientBoundaryEdgeIds.isEmpty()
+						? boundaryEdges.stream().anyMatch(edge -> clientBoundaryEdgeIds.contains(edge.index))
+						: boundaryEdges.stream().anyMatch(edge -> edge.v0 != null && edge.v1 != null && lineTouchesSegment(line, edge.v0.loc, edge.v1.loc, radius));
+				if (!touched && clientBoundaryEdgeIds.isEmpty())
 				{
 					touched = linesAreClose(boundaryGraphLine, line, radius);
 				}
@@ -2586,6 +3034,67 @@ public class NortantisRestServer
 			}
 		}
 		return false;
+	}
+
+
+	private static SnappedBoundary snappedBoundaryFromClient(MapSettings settings, WorldGraph graph, JSONObject command)
+	{
+		if (!(command.get("clientBoundaryEdgeIds") instanceof JSONArray rawIds) || rawIds.isEmpty())
+		{
+			return null;
+		}
+		List<Edge> edges = new ArrayList<>();
+		for (Object value : rawIds)
+		{
+			if (!(value instanceof Number))
+			{
+				return null;
+			}
+			int edgeIndex = ((Number) value).intValue();
+			if (edgeIndex < 0 || edgeIndex >= graph.edges.size())
+			{
+				return null;
+			}
+			Edge edge = graph.edges.get(edgeIndex);
+			if (edge == null || edge.v0 == null || edge.v1 == null)
+			{
+				return null;
+			}
+			edges.add(edge);
+		}
+		Corner current;
+		if (edges.size() == 1)
+		{
+			current = edges.get(0).v0;
+		}
+		else
+		{
+			Edge first = edges.get(0);
+			Edge second = edges.get(1);
+			boolean v0Shared = second.v0 == first.v0 || second.v1 == first.v0;
+			boolean v1Shared = second.v0 == first.v1 || second.v1 == first.v1;
+			if (v0Shared == v1Shared)
+			{
+				return null;
+			}
+			current = v0Shared ? first.v1 : first.v0;
+		}
+		List<Point> points = new ArrayList<>();
+		points.add(current.loc);
+		for (Edge edge : edges)
+		{
+			Corner next = edge.getOtherCorner(current);
+			if (next == null)
+			{
+				return null;
+			}
+			current = next;
+			points.add(current.loc);
+		}
+		Integer sourceRegionId = command.get("clientSourceRegionId") instanceof Number
+				? ((Number) command.get("clientSourceRegionId")).intValue()
+				: edges.get(0).d0 == null ? null : getCenterRegionId(settings, edges.get(0).d0);
+		return sourceRegionId == null ? null : new SnappedBoundary(edges, points, sourceRegionId);
 	}
 
 	private static SnappedBoundary snapBoundaryToRegionEdges(MapSettings settings, WorldGraph graph, List<Point> line, double radius)
@@ -2898,6 +3407,51 @@ public class NortantisRestServer
 			}
 		}
 		return corner.isBorder;
+	}
+
+	private static BoundarySplit applyClientBoundarySplit(MapSettings settings, WorldGraph graph, SnappedBoundary boundary, JSONObject command)
+	{
+		int createdRegionId = ((Number) command.get("clientCreatedRegionId")).intValue();
+		Integer sourceRegionId = boundary.sourceRegionId();
+		if (createdRegionId < 0 || sourceRegionId == null || createdRegionId == sourceRegionId)
+		{
+			throw new IllegalArgumentException("Invalid client boundary region ids");
+		}
+		if (graph.regions.containsKey(createdRegionId) || settings.edits.regionEdits.containsKey(createdRegionId))
+		{
+			throw new IllegalArgumentException("Client boundary region id already exists");
+		}
+		Set<Center> splitCenters = readClientCenters(command, "clientSplitCenterIds", graph);
+		Set<Center> sourceCenters = centersForRegion(settings, graph, sourceRegionId);
+		if (splitCenters.isEmpty() || splitCenters.size() >= sourceCenters.size())
+		{
+			throw new IllegalArgumentException("Client boundary split is empty or covers the entire region");
+		}
+		for (Center center : splitCenters)
+		{
+			if (!sourceRegionId.equals(getCenterRegionId(settings, center)) || !isEditableRegionCenter(settings, center))
+			{
+				throw new IllegalArgumentException("Client boundary split contains a center outside the source region");
+			}
+		}
+		boolean separatesBoundary = boundary.edges().stream().anyMatch(edge -> edge.d0 != null && edge.d1 != null
+				&& splitCenters.contains(edge.d0) != splitCenters.contains(edge.d1));
+		if (!separatesBoundary)
+		{
+			throw new IllegalArgumentException("Client boundary split does not match the snapped edge path");
+		}
+		nortantis.platform.Color sourceColor = getRegionColor(settings, graph, sourceRegionId);
+		settings.edits.regionEdits.put(createdRegionId, new RegionEdit(createdRegionId, sourceColor == null ? settings.regionBaseColor : sourceColor));
+		for (Center center : splitCenters)
+		{
+			CenterEdit edit = settings.edits.centerEdits.get(center.index);
+			if (edit == null)
+			{
+				edit = new CenterEdit(center.index, center.isWater, center.isLake, sourceRegionId, null, null);
+			}
+			settings.edits.centerEdits.put(center.index, edit.copyWithRegionId(createdRegionId));
+		}
+		return new BoundarySplit(splitCenters, createdRegionId);
 	}
 
 	private static BoundarySplit splitRegionAlongBoundary(MapSettings settings, WorldGraph graph, SnappedBoundary boundary)
@@ -3825,6 +4379,521 @@ public class NortantisRestServer
 		return false;
 	}
 
+
+	private static String renderModelJson(EditorSession session, boolean includeImages) throws IOException
+	{
+		StringBuilder result = new StringBuilder("{\"ok\":true,\"metadata\":");
+		result.append(sessionMetadataJson(session));
+		result.append(",\"settings\":").append(clientRenderSettingsJson(session));
+		result.append(",\"topology\":").append(clientRenderTopologyJson(session, null));
+		result.append(",\"regions\":").append(clientRenderRegionsJson(session));
+		result.append(",\"roads\":").append(clientRenderRoadsJson(session));
+		result.append(",\"rivers\":").append(clientRenderRiversJson(session));
+		result.append(",\"texts\":").append(clientRenderTextsJson(session));
+		result.append(",\"icons\":").append(clientRenderIconsJson(session));
+		if (includeImages)
+		{
+			result.append(",\"images\":").append(clientRenderImagesJson(session));
+		}
+		return result.append('}').toString();
+	}
+
+	private static String renderDeltaJson(EditorSession session, Set<Integer> centerIds, Set<String> commandTypes) throws IOException
+	{
+		StringBuilder result = new StringBuilder("{\"revision\":").append(session.revision);
+		result.append(",\"commandTypes\":[").append(commandTypes.stream().sorted().map(type -> "\"" + escape(type) + "\"").collect(Collectors.joining(","))).append(']');
+		result.append(",\"settings\":").append(clientRenderSettingsJson(session));
+		result.append(",\"topology\":").append(clientRenderTopologyJson(session, centerIds == null ? Set.of() : centerIds));
+		result.append(",\"regions\":").append(clientRenderRegionsJson(session));
+		if (commandTypes.stream().anyMatch(type -> type.startsWith("road.")))
+		{
+			result.append(",\"roads\":").append(clientRenderRoadsJson(session));
+		}
+		if (commandTypes.stream().anyMatch(type -> type.startsWith("river.")))
+		{
+			result.append(",\"rivers\":").append(clientRenderRiversJson(session));
+		}
+		if (commandTypes.stream().anyMatch(type -> type.startsWith("text.")))
+		{
+			result.append(",\"texts\":").append(clientRenderTextsJson(session));
+		}
+		if (commandTypes.stream().anyMatch(type -> type.startsWith("terrain.") || type.startsWith("icon.") || type.startsWith("trees.") || type.startsWith("relief.")))
+		{
+			result.append(",\"icons\":").append(clientRenderIconsJson(session));
+		}
+		return result.append('}').toString();
+	}
+
+	private static String clientRenderSettingsJson(EditorSession session)
+	{
+		MapSettings settings = session.settings;
+		Background background = session.mapParts.background;
+		int borderPadding = background == null ? 0 : background.getBorderPaddingScaledByResolution();
+		int interiorWidth = background == null || background.getLandImage() == null ? Math.max(1, session.map.getWidth() - borderPadding * 2) : background.getLandImage().getWidth();
+		int interiorHeight = background == null || background.getLandImage() == null ? Math.max(1, session.map.getHeight() - borderPadding * 2) : background.getLandImage().getHeight();
+		StringBuilder result = new StringBuilder("{");
+		result.append("\"resolution\":").append(settings.resolution)
+				.append(",\"mapWidth\":").append(session.map.getWidth())
+				.append(",\"mapHeight\":").append(session.map.getHeight())
+				.append(",\"interiorWidth\":").append(interiorWidth)
+				.append(",\"interiorHeight\":").append(interiorHeight)
+				.append(",\"borderPadding\":").append(borderPadding)
+				.append(",\"lineStyle\":\"").append(settings.lineStyle == null ? "Jagged" : settings.lineStyle.name()).append("\"")
+				.append(",\"drawRegionColors\":").append(settings.drawRegionColors)
+				.append(",\"drawRegionBoundaries\":").append(settings.drawRegionBoundaries)
+				.append(",\"drawRoads\":").append(settings.drawRoads)
+				.append(",\"drawText\":").append(settings.drawText)
+				.append(",\"drawGridOverlay\":").append(settings.drawGridOverlay)
+				.append(",\"drawGrunge\":").append(settings.drawGrunge)
+				.append(",\"frayedBorder\":").append(settings.frayedBorder)
+				.append(",\"drawOceanEffectsInLakes\":").append(settings.drawOceanEffectsInLakes)
+				.append(",\"coastShadingLevel\":").append(settings.coastShadingLevel)
+				.append(",\"oceanWavesLevel\":").append(settings.oceanWavesLevel)
+				.append(",\"oceanShadingLevel\":").append(settings.oceanShadingLevel)
+				.append(",\"oceanWavesType\":\"").append(settings.oceanWavesType == null ? "None" : settings.oceanWavesType.name()).append("\"")
+				.append(",\"concentricWaveCount\":").append(settings.concentricWaveCount)
+				.append(",\"jitterToConcentricWaves\":").append(settings.jitterToConcentricWaves)
+				.append(",\"brokenLinesForConcentricWaves\":").append(settings.brokenLinesForConcentricWaves)
+				.append(",\"fadeConcentricWaves\":").append(settings.fadeConcentricWaves)
+				.append(",\"backgroundRandomSeed\":\"").append(settings.backgroundRandomSeed).append('"')
+				.append(",\"randomSeed\":\"").append(settings.randomSeed).append('"')
+				.append(",\"coastlineWidth\":").append(settings.coastlineWidth)
+				.append(",\"grungeWidth\":").append(settings.grungeWidth)
+				.append(",\"frayedBorderBlurLevel\":").append(settings.frayedBorderBlurLevel)
+				.append(",\"frayedBorderColor\":").append(colorArrayJson(settings.frayedBorderColor))
+				.append(",\"coastlineColor\":").append(colorArrayJson(settings.coastlineColor))
+				.append(",\"coastShadingColor\":").append(colorArrayJson(settings.coastShadingColor))
+				.append(",\"oceanWavesColor\":").append(colorArrayJson(settings.oceanWavesColor))
+				.append(",\"oceanShadingColor\":").append(colorArrayJson(settings.oceanShadingColor))
+				.append(",\"riverColor\":").append(colorArrayJson(settings.riverColor))
+				.append(",\"roadColor\":").append(colorArrayJson(settings.roadColor))
+				.append(",\"regionBoundaryColor\":").append(colorArrayJson(settings.regionBoundaryColor))
+				.append(",\"landColor\":").append(colorArrayJson(settings.landColor))
+				.append(",\"oceanColor\":").append(colorArrayJson(settings.oceanColor))
+				.append(",\"textColor\":").append(colorArrayJson(settings.textColor))
+				.append(",\"boldBackgroundColor\":").append(colorArrayJson(settings.boldBackgroundColor))
+				.append(",\"regionBoundaryStyle\":").append(strokeJson(settings.regionBoundaryStyle))
+				.append(",\"roadStyle\":").append(strokeJson(settings.roadStyle))
+				.append(",\"textStyles\":").append(textStylesJson(settings))
+				.append(",\"landColorizeAlgorithm\":\"").append(background == null ? "none" : background.getLandColorizeAlgorithmName()).append("\"")
+				.append(",\"constants\":{\"sizeMultiplier\":").append(MapCreator.calcSizeMultiplierFromResolutionScale(settings.resolution))
+				.append(",\"sizeMultiplierRounded\":").append(MapCreator.calcSizeMultiplierFromResolutionScaleRounded(settings.resolution))
+				.append(",\"coastlineShadingScale\":5.27,\"concentricWaveWidthBetweenWaves\":11.0,\"concentricWaveLineWidth\":1.8,\"regionBlurColorScale\":0.55}")
+				.append('}');
+		return result.toString();
+	}
+
+	private static String strokeJson(Stroke stroke)
+	{
+		if (stroke == null)
+		{
+			return "null";
+		}
+		return "{\"type\":\"" + stroke.type.name() + "\",\"width\":" + stroke.width + "}";
+	}
+
+	private static String colorArrayJson(Color color)
+	{
+		if (color == null)
+		{
+			return "null";
+		}
+		return "[" + color.getRed() + "," + color.getGreen() + "," + color.getBlue() + "," + color.getAlpha() + "]";
+	}
+
+	private static String clientRenderImagesJson(EditorSession session) throws IOException
+	{
+		Background background = session.mapParts.background;
+		StringBuilder result = new StringBuilder("{");
+		boolean first = true;
+		first = appendImageBase64Field(result, first, "land", background == null ? null : background.getLandImage());
+		first = appendImageBase64Field(result, first, "landBase", background == null ? null : background.getLandBeforeRegionColoringImage());
+		first = appendImageBase64Field(result, first, "landColoredBeforeIcons", background == null ? null : background.getLandColoredBeforeAddingIconColorsImage());
+		first = appendImageBase64Field(result, first, "ocean", background == null ? null : background.ocean);
+		first = appendImageBase64Field(result, first, "mapBeforeText", session.mapParts.mapBeforeAddingText);
+		first = appendImageBase64Field(result, first, "textBackground", session.mapParts.textBackground);
+		first = appendImageBase64Field(result, first, "grunge", session.mapParts.grunge);
+		first = appendImageBase64Field(result, first, "frayedBorderBlur", session.mapParts.frayedBorderBlur);
+		appendImageBase64Field(result, first, "frayedBorderMask", session.mapParts.frayedBorderMask);
+		return result.append('}').toString();
+	}
+
+	private static boolean appendImageBase64Field(StringBuilder result, boolean first, String name, Image image) throws IOException
+	{
+		if (!first)
+		{
+			result.append(',');
+		}
+		result.append('"').append(name).append("\":");
+		if (image == null)
+		{
+			result.append("null");
+		}
+		else
+		{
+			result.append('"').append(imageToBase64(image, ".png")).append('"');
+		}
+		return false;
+	}
+
+	private static String clientRenderTopologyJson(EditorSession session, Set<Integer> centerIds)
+	{
+		Set<Center> centers = new HashSet<>();
+		if (centerIds == null)
+		{
+			centers.addAll(session.mapParts.graph.centers);
+		}
+		else
+		{
+			for (Integer id : centerIds)
+			{
+				if (id != null && id >= 0 && id < session.mapParts.graph.centers.size())
+				{
+					Center center = session.mapParts.graph.centers.get(id);
+					centers.add(center);
+					centers.addAll(center.neighbors);
+				}
+			}
+		}
+		Set<Edge> edges = new HashSet<>();
+		for (Center center : centers)
+		{
+			edges.addAll(center.borders);
+		}
+		StringBuilder result = new StringBuilder("{\"centers\":[");
+		boolean firstCenter = true;
+		for (Center center : centers.stream().sorted(Comparator.comparingInt(c -> c.index)).toList())
+		{
+			if (!firstCenter)
+			{
+				result.append(',');
+			}
+			firstCenter = false;
+			appendClientRenderCenterJson(result, center, session);
+		}
+		result.append("],\"edges\":[");
+		boolean firstEdge = true;
+		for (Edge edge : edges.stream().filter(Objects::nonNull).sorted(Comparator.comparingInt(e -> e.index)).toList())
+		{
+			if (!firstEdge)
+			{
+				result.append(',');
+			}
+			firstEdge = false;
+			appendClientRenderEdgeJson(result, edge, session);
+		}
+		return result.append("]}").toString();
+	}
+
+	private static void appendClientRenderCenterJson(StringBuilder result, Center center, EditorSession session)
+	{
+		CenterEdit centerEdit = session.settings.edits.centerEdits.get(center.index);
+		boolean isWater = centerEdit != null ? centerEdit.isWater : center.isWater;
+		boolean isLake = centerEdit != null ? centerEdit.isLake : center.isLake;
+		Integer regionId = centerEdit != null ? centerEdit.regionId : center.region == null ? null : center.region.id;
+		result.append("{\"index\":").append(center.index)
+				.append(",\"x\":").append(center.loc.x)
+				.append(",\"y\":").append(center.loc.y)
+				.append(",\"isWater\":").append(isWater)
+				.append(",\"isLake\":").append(isLake)
+				.append(",\"isBorder\":").append(center.isBorder)
+				.append(",\"regionId\":").append(regionId == null ? "null" : regionId)
+				.append(",\"neighbors\":[");
+		boolean first = true;
+		for (Center neighbor : center.neighbors.stream().sorted(Comparator.comparingInt(c -> c.index)).toList())
+		{
+			if (!first)
+			{
+				result.append(',');
+			}
+			first = false;
+			result.append(neighbor.index);
+		}
+		result.append("],\"polygon\":[");
+		first = true;
+		if (center.isWellFormedForDrawingAsPolygon())
+		{
+			List<Point> polygon = session.mapParts.graph.edgeListToDrawPoints(center.orderEdgesAroundCenter());
+			if (polygon != null)
+			{
+				for (Point point : polygon)
+				{
+					if (point == null)
+					{
+						continue;
+					}
+					if (!first)
+					{
+						result.append(',');
+					}
+					first = false;
+					result.append('[').append(point.x).append(',').append(point.y).append(']');
+				}
+			}
+		}
+		result.append("],\"pieces\":[");
+		first = true;
+		for (Edge edge : center.borders.stream().filter(Objects::nonNull).sorted(Comparator.comparingInt(e -> e.index)).toList())
+		{
+			if (!first)
+			{
+				result.append(',');
+			}
+			first = false;
+			result.append("{\"edgeIndex\":").append(edge.index).append(",\"points\":[[")
+					.append(center.loc.x).append(',').append(center.loc.y).append("]");
+			List<Point> points = session.mapParts.graph.noisyEdges == null ? null : session.mapParts.graph.noisyEdges.getNoisyEdge(edge.index);
+			if (points == null || points.size() < 2)
+			{
+				if (edge.v0 != null)
+				{
+					result.append(",[").append(edge.v0.loc.x).append(',').append(edge.v0.loc.y).append("]");
+				}
+				if (edge.v1 != null)
+				{
+					result.append(",[").append(edge.v1.loc.x).append(',').append(edge.v1.loc.y).append("]");
+				}
+			}
+			else
+			{
+				for (Point point : points)
+				{
+					result.append(",[").append(point.x).append(',').append(point.y).append("]");
+				}
+			}
+			result.append("]}");
+		}
+		result.append("]}");
+	}
+
+	private static void appendClientRenderEdgeJson(StringBuilder result, Edge edge, EditorSession session)
+	{
+		result.append("{\"index\":").append(edge.index)
+				.append(",\"d0\":").append(edge.d0 == null ? "null" : edge.d0.index)
+				.append(",\"d1\":").append(edge.d1 == null ? "null" : edge.d1.index)
+				.append(",\"v0\":").append(edge.v0 == null ? "null" : edge.v0.index)
+				.append(",\"v1\":").append(edge.v1 == null ? "null" : edge.v1.index)
+				.append(",\"v0Point\":");
+		if (edge.v0 == null)
+		{
+			result.append("null");
+		}
+		else
+		{
+			result.append('[').append(edge.v0.loc.x).append(',').append(edge.v0.loc.y).append(']');
+		}
+		result.append(",\"v1Point\":");
+		if (edge.v1 == null)
+		{
+			result.append("null");
+		}
+		else
+		{
+			result.append('[').append(edge.v1.loc.x).append(',').append(edge.v1.loc.y).append(']');
+		}
+		CenterEdit d0Edit = edge.d0 == null ? null : session.settings.edits.centerEdits.get(edge.d0.index);
+		CenterEdit d1Edit = edge.d1 == null ? null : session.settings.edits.centerEdits.get(edge.d1.index);
+		boolean d0Water = edge.d0 != null && (d0Edit != null ? d0Edit.isWater : edge.d0.isWater);
+		boolean d1Water = edge.d1 != null && (d1Edit != null ? d1Edit.isWater : edge.d1.isWater);
+		boolean d0Lake = edge.d0 != null && (d0Edit != null ? d0Edit.isLake : edge.d0.isLake);
+		boolean d1Lake = edge.d1 != null && (d1Edit != null ? d1Edit.isLake : edge.d1.isLake);
+		Integer d0Region = edge.d0 == null ? null : d0Edit != null ? d0Edit.regionId : edge.d0.region == null ? null : edge.d0.region.id;
+		Integer d1Region = edge.d1 == null ? null : d1Edit != null ? d1Edit.regionId : edge.d1.region == null ? null : edge.d1.region.id;
+		boolean waterTransition = edge.d0 != null && edge.d1 != null && d0Water != d1Water;
+		boolean lakeTransition = waterTransition && (d0Water ? d0Lake : d1Lake);
+		boolean customBoundary = session.settings.edits.regionBoundaryLines != null && session.settings.edits.regionBoundaryLines.stream()
+				.anyMatch(boundary -> boundary.edgeIds != null && boundary.edgeIds.contains(edge.index));
+		boolean regionBoundary = customBoundary || edge.d0 != null && edge.d1 != null && !d0Water && !d1Water && d0Region != null && d1Region != null && !d0Region.equals(d1Region);
+		result.append(",\"river\":").append(edge.river)
+				.append(",\"coast\":").append(waterTransition && !lakeTransition)
+				.append(",\"lakeShore\":").append(lakeTransition)
+				.append(",\"regionBoundary\":").append(regionBoundary)
+				.append(",\"points\":[");
+		List<Point> points = session.mapParts.graph.noisyEdges == null ? null : session.mapParts.graph.noisyEdges.getNoisyEdge(edge.index);
+		if (points == null || points.size() < 2)
+		{
+			points = new ArrayList<>();
+			if (edge.v0 != null)
+			{
+				points.add(edge.v0.loc);
+			}
+			if (edge.v1 != null)
+			{
+				points.add(edge.v1.loc);
+			}
+		}
+		for (int index = 0; index < points.size(); index++)
+		{
+			if (index > 0)
+			{
+				result.append(',');
+			}
+			Point point = points.get(index);
+			result.append('[').append(point.x).append(',').append(point.y).append(']');
+		}
+		result.append("]}");
+	}
+
+	private static String clientRenderRegionsJson(EditorSession session)
+	{
+		StringBuilder result = new StringBuilder("[");
+		boolean first = true;
+		for (Region region : session.mapParts.graph.regions.values().stream().sorted(Comparator.comparingInt(region -> region.id)).toList())
+		{
+			if (!first)
+			{
+				result.append(',');
+			}
+			first = false;
+			result.append("{\"id\":").append(region.id).append(",\"color\":").append(colorArrayJson(region.backgroundColor)).append('}');
+		}
+		return result.append(']').toString();
+	}
+
+	private static String clientRenderRoadsJson(EditorSession session)
+	{
+		StringBuilder result = new StringBuilder("[");
+		boolean firstRoad = true;
+		if (session.settings.edits != null && session.settings.edits.roads != null)
+		{
+			for (Road road : session.settings.edits.roads)
+			{
+				if (road == null || road.nodes == null || road.nodes.size() < 2)
+				{
+					continue;
+				}
+				if (!firstRoad)
+				{
+					result.append(',');
+				}
+				firstRoad = false;
+				result.append("{\"points\":[");
+				for (int index = 0; index < road.nodes.size(); index++)
+				{
+					if (index > 0)
+					{
+						result.append(',');
+					}
+					Point point = road.nodes.get(index).getLoc().mult(session.settings.resolution);
+					result.append('[').append(point.x).append(',').append(point.y).append(']');
+				}
+				result.append("]}");
+			}
+		}
+		return result.append(']').toString();
+	}
+
+	private static String clientRenderRiversJson(EditorSession session)
+	{
+		StringBuilder result = new StringBuilder("[");
+		boolean firstRiver = true;
+		if (session.settings.edits != null && session.settings.edits.rivers != null)
+		{
+			for (River river : session.settings.edits.rivers)
+			{
+				if (river == null || river.nodes == null || river.nodes.size() < 2)
+				{
+					continue;
+				}
+				if (!firstRiver)
+				{
+					result.append(',');
+				}
+				firstRiver = false;
+				result.append("{\"nodes\":[");
+				for (int index = 0; index < river.nodes.size(); index++)
+				{
+					if (index > 0)
+					{
+						result.append(',');
+					}
+					RiverPathNode node = river.nodes.get(index);
+					Point point = node.getLoc().mult(session.settings.resolution);
+					result.append("{\"x\":").append(point.x).append(",\"y\":").append(point.y)
+							.append(",\"widthLevelToNext\":").append(node.getWidthLevelToNext())
+							.append(",\"seedToNext\":\"").append(node.getSeedToNext()).append("\"")
+							.append(",\"edgeIndexToNext\":").append(node.getEdgeIndexToNext())
+							.append('}');
+				}
+				result.append("]}");
+			}
+		}
+		return result.append(']').toString();
+	}
+
+	private static String clientRenderTextsJson(EditorSession session)
+	{
+		StringBuilder result = new StringBuilder("[");
+		boolean first = true;
+		if (session.settings.edits != null && session.settings.edits.text != null)
+		{
+			for (int index = 0; index < session.settings.edits.text.size(); index++)
+			{
+				MapText text = session.settings.edits.text.get(index);
+				if (text == null)
+				{
+					continue;
+				}
+				if (!first)
+				{
+					result.append(',');
+				}
+				first = false;
+				Point point = text.location.mult(session.settings.resolution);
+				result.append("{\"index\":").append(index)
+						.append(",\"text\":\"").append(escape(text.value)).append("\"")
+						.append(",\"textType\":\"").append(text.type.name()).append("\"")
+						.append(",\"x\":").append(point.x).append(",\"y\":").append(point.y)
+						.append(",\"angle\":").append(text.angle)
+						.append(",\"curvature\":").append(text.curvature)
+						.append(",\"spacing\":").append(text.spacing)
+						.append(",\"backgroundFade\":").append(text.backgroundFade)
+						.append(",\"colorOverride\":").append(colorArrayJson(text.colorOverride))
+						.append(",\"boldBackgroundColorOverride\":").append(colorArrayJson(text.boldBackgroundColorOverride))
+						.append('}');
+			}
+		}
+		return result.append(']').toString();
+	}
+
+	private static String clientRenderIconsJson(EditorSession session) throws IOException
+	{
+		if (session.mapParts.iconDrawer == null)
+		{
+			session.mapParts.iconDrawer = new IconDrawer(session.mapParts.graph, new java.util.Random(), session.settings);
+			session.mapParts.iconDrawer.addOrUpdateIconsFromEdits(session.settings.edits, session.mapParts.graph.centers, null, new MapCreator());
+		}
+		List<IconDrawTask> tasks = session.mapParts.iconDrawer.getTasksInDrawBoundsSortedAndScaled(null);
+		StringBuilder result = new StringBuilder("[");
+		boolean first = true;
+		for (IconDrawTask task : tasks)
+		{
+			ImageAndMasks masks = task.getScaledImageAndMasks();
+			if (masks == null || masks.image == null)
+			{
+				continue;
+			}
+			if (!first)
+			{
+				result.append(',');
+			}
+			first = false;
+			IntDimension size = task.getScaledSize();
+			result.append("{\"type\":\"").append(task.getType().name()).append("\"")
+					.append(",\"x\":").append(task.getCenterLocX() - size.width / 2.0)
+					.append(",\"y\":").append(task.getCenterLocY() - size.height / 2.0)
+					.append(",\"centerX\":").append(task.getCenterLocX())
+					.append(",\"centerY\":").append(task.getCenterLocY())
+					.append(",\"width\":").append(size.width)
+					.append(",\"height\":").append(size.height)
+					.append(",\"imageBase64\":\"").append(imageToBase64(masks.image, ".png")).append("\"")
+					.append(",\"contentMaskBase64\":\"").append(imageToBase64(masks.getOrCreateContentMask(), ".png")).append("\"")
+					.append(",\"shadingMaskBase64\":\"").append(imageToBase64(masks.getOrCreateShadingMask(), ".png")).append("\"")
+					.append('}');
+		}
+		return result.append(']').toString();
+	}
+
 	private static String brushSelectionJson(Set<Center> selected, EditorSession session)
 	{
 		StringBuilder result = new StringBuilder("{\"ok\":true,\"sessionReady\":true,\"metadata\":");
@@ -3985,7 +5054,7 @@ public class NortantisRestServer
 				.orElse(null);
 	}
 
-	private static boolean restoreEditorHistory(EditorSession session, String action)
+	private static boolean restoreEditorHistory(EditorSession session, String action, boolean clientRender)
 	{
 		MapSettings target = session.historyTarget(action);
 		if (target == null)
@@ -4043,15 +5112,35 @@ public class NortantisRestServer
 		try
 		{
 			MapCreator creator = new MapCreator();
-			if (!changedCenters.isEmpty())
+			boolean needsFullRender = !clientRender && (session.renderedRevision != session.revision || session.mapParts.mapBeforeAddingText == null);
+			if (clientRender)
+			{
+				creator.synchronizeEditorGeometry(target, session.mapParts, changedCenters, null);
+			}
+			else if (needsFullRender)
+			{
+				MapParts parts = new MapParts();
+				try {
+					Image image = creator.createMap(target, session.maxDimensions, parts);
+					session.replaceRenderedState(target, parts, image, session.revision);
+				} catch (RuntimeException ex) { parts.closeImages(); throw ex; }
+			}
+			else if (!changedCenters.isEmpty())
 			{
 				creator.incrementalUpdateForCentersAndEdges(target, session.mapParts, session.map, changedCenters, null, false);
 			}
-			if (textChanged && !changedText.isEmpty())
+			if (!clientRender && !needsFullRender && textChanged && !changedText.isEmpty())
 			{
 				creator.incrementalUpdateText(target, session.mapParts, session.map, changedText);
 			}
 			session.completeHistory(action, current);
+			session.revision++;
+			if (!clientRender) session.renderedRevision = session.revision;
+			session.operationJournal.addLast(session.revision + ":history." + action);
+			while (session.operationJournal.size() > MAX_EDITOR_OPERATION_JOURNAL)
+			{
+				session.operationJournal.removeFirst();
+			}
 			return true;
 		}
 		catch (RuntimeException ex)
@@ -4097,6 +5186,10 @@ public class NortantisRestServer
 	{
 	}
 
+	private record IncrementalEditResult(IncrementalPreview preview, Set<Integer> changedCenterIds)
+	{
+	}
+
 	private record ExportFormat(String extension, String contentType)
 	{
 	}
@@ -4121,15 +5214,23 @@ public class NortantisRestServer
 	{
 		private static final int MAX_HISTORY = 50;
 		MapSettings settings;
-		final MapParts mapParts;
-		final Image map;
+		MapParts mapParts;
+		Image map;
 		final Dimension maxDimensions;
+		long revision;
+		long renderedRevision;
+		final ArrayDeque<String> operationJournal = new ArrayDeque<>();
 		final ArrayDeque<MapSettings> undoHistory = new ArrayDeque<>();
 		final ArrayDeque<MapSettings> redoHistory = new ArrayDeque<>();
 		String activeHistoryGroup;
 
 		EditorSession(MapSettings settings, MapParts mapParts, Image map, Dimension maxDimensions)
 		{
+			// Materialize the generated graph before the first history snapshot. Otherwise undo
+			// restores empty centerEdits and IconDrawer dereferences a missing CenterEdit.
+			ensureEdits(settings);
+			if (!settings.edits.isInitialized()) settings.edits.initializeCenterEdits(mapParts.graph.centers);
+			if (settings.edits.regionEdits.isEmpty()) settings.edits.initializeRegionEdits(mapParts.graph.regions.values());
 			this.settings = settings;
 			this.mapParts = mapParts;
 			this.map = map;
@@ -4192,6 +5293,34 @@ public class NortantisRestServer
 			activeHistoryGroup = source.activeHistoryGroup;
 		}
 
+
+		void recordOperation(JSONObject command)
+		{
+			operationJournal.addLast(revision + ":" + command.toJSONString());
+			while (operationJournal.size() > MAX_EDITOR_OPERATION_JOURNAL)
+			{
+				operationJournal.removeFirst();
+			}
+		}
+
+		void replaceRenderedState(MapSettings renderedSettings, MapParts renderedParts, Image renderedMap, long revision)
+		{
+			Image previousMap = map;
+			MapParts previousParts = mapParts;
+			settings = renderedSettings;
+			mapParts = renderedParts;
+			map = renderedMap;
+			renderedRevision = revision;
+			if (previousMap != null && previousMap != renderedMap)
+			{
+				previousMap.close();
+			}
+			if (previousParts != null && previousParts != renderedParts)
+			{
+				previousParts.closeImages();
+			}
+		}
+
 		boolean canUndo()
 		{
 			return !undoHistory.isEmpty();
@@ -4214,8 +5343,14 @@ public class NortantisRestServer
 
 		void close()
 		{
-			map.close();
-			mapParts.closeImages();
+			if (map != null)
+			{
+				map.close();
+			}
+			if (mapParts != null)
+			{
+				mapParts.closeImages();
+			}
 		}
 	}
 
@@ -4277,6 +5412,10 @@ public class NortantisRestServer
 		{
 			SERVICE_LOGGING.put(tool.configKey, false);
 		}
+		for (OperationLog operation : OperationLog.values())
+		{
+			SERVICE_LOGGING.put(operation.configKey, false);
+		}
 		String explicit = System.getenv("NORTANTIS_CONFIG_PATH");
 		Path path = explicit == null || explicit.isBlank() ? findServiceConfigPath() : Paths.get(explicit);
 		if (!Files.exists(path))
@@ -4291,6 +5430,10 @@ public class NortantisRestServer
 			for (ToolLog tool : ToolLog.values())
 			{
 				SERVICE_LOGGING.put(tool.configKey, Boolean.TRUE.equals(logging.get(tool.configKey)));
+			}
+			for (OperationLog operation : OperationLog.values())
+			{
+				SERVICE_LOGGING.put(operation.configKey, Boolean.TRUE.equals(logging.get(operation.configKey)));
 			}
 		}
 		catch (Exception ex)
@@ -4394,6 +5537,73 @@ public class NortantisRestServer
 		return tool != null && isServiceLoggingEnabled(tool.configKey);
 	}
 
+	private static void logEditorOperation(JSONObject command, String event, Object... pairs)
+	{
+		OperationLog operation = OperationLog.forCommand(command);
+		if (operation == null || !isServiceLoggingEnabled(operation.configKey))
+		{
+			return;
+		}
+		Object[] values = new Object[pairs.length + 4];
+		values[0] = "type";
+		values[1] = operation.commandType;
+		values[2] = "flag";
+		values[3] = operation.configKey;
+		System.arraycopy(pairs, 0, values, 4, pairs.length);
+		writeToolLog(OPERATION_LOG_PREFIX, event, values);
+	}
+
+	private enum OperationLog
+	{
+		TERRAIN_BRUSH("terrain.brush", "TERRAIN_BRUSH_LOGGING"),
+		TERRAIN_STROKE("terrain.stroke", "TERRAIN_STROKE_LOGGING"),
+		REGION_BOUNDARY_DRAW("region.boundary.draw", "REGION_BOUNDARY_DRAW_LOGGING"),
+		REGION_BOUNDARY_ERASE("region.boundary.erase", "REGION_BOUNDARY_ERASE_LOGGING"),
+		REGION_PAINT("region.paint", "REGION_PAINT_OPERATION_LOGGING"),
+		REGION_ISLANDS_LASSO("region.islands.lasso", "REGION_ISLANDS_LASSO_LOGGING"),
+		TEXT_ADD("text.add", "TEXT_ADD_LOGGING"),
+		TEXT_UPDATE("text.update", "TEXT_UPDATE_LOGGING"),
+		TEXT_DELETE("text.delete", "TEXT_DELETE_LOGGING"),
+		ICON_CENTER_SET("icon.center.set", "ICON_CENTER_SET_LOGGING"),
+		ICON_CENTER_CLEAR("icon.center.clear", "ICON_CENTER_CLEAR_LOGGING"),
+		RELIEF_ERASE("relief.erase", "RELIEF_ERASE_LOGGING"),
+		RELIEF_ERASE_STROKE("relief.erase.stroke", "RELIEF_ERASE_STROKE_LOGGING"),
+		TREES_CENTER_SET("trees.center.set", "TREES_CENTER_SET_LOGGING"),
+		TREES_CENTER_CLEAR("trees.center.clear", "TREES_CENTER_CLEAR_LOGGING"),
+		TREES_STROKE("trees.stroke", "TREES_STROKE_LOGGING"),
+		ROAD_ADD("road.add", "ROAD_ADD_LOGGING"),
+		ROAD_DRAW("road.draw", "ROAD_DRAW_LOGGING"),
+		ROAD_ERASE("road.erase", "ROAD_ERASE_LOGGING"),
+		RIVER_DRAW("river.draw", "RIVER_DRAW_LOGGING"),
+		RIVER_ERASE("river.erase", "RIVER_ERASE_LOGGING");
+
+		final String commandType;
+		final String configKey;
+
+		OperationLog(String commandType, String configKey)
+		{
+			this.commandType = commandType;
+			this.configKey = configKey;
+		}
+
+		static OperationLog forCommand(JSONObject command)
+		{
+			String type = command != null && command.get("type") instanceof String ? (String) command.get("type") : null;
+			if (type == null)
+			{
+				return null;
+			}
+			for (OperationLog operation : values())
+			{
+				if (operation.commandType.equals(type))
+				{
+					return operation;
+				}
+			}
+			return null;
+		}
+	}
+
 	private enum ToolLog
 	{
 		BRUSH("BRUSH_LOGGING", BRUSH_LOG_PREFIX),
@@ -4411,7 +5621,9 @@ public class NortantisRestServer
 		TOPOLOGY("TOPOLOGY_LOGGING", TOPOLOGY_LOG_PREFIX),
 		OPTIMISTIC_RENDER("OPTIMISTIC_RENDER_LOGGING", OPTIMISTIC_RENDER_LOG_PREFIX),
 		GESTURE_BATCH("GESTURE_BATCH_LOGGING", GESTURE_BATCH_LOG_PREFIX),
-		PATCH_PIPELINE("PATCH_PIPELINE_LOGGING", PATCH_PIPELINE_LOG_PREFIX);
+		PATCH_PIPELINE("PATCH_PIPELINE_LOGGING", PATCH_PIPELINE_LOG_PREFIX),
+		OPERATION_BATCH("OPERATION_BATCH_LOGGING", "[nortantis-operation-batch]"),
+		CANONICAL_RENDER("CANONICAL_RENDER_LOGGING", "[nortantis-canonical-render]");
 
 		final String configKey;
 		final String prefix;

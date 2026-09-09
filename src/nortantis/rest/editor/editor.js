@@ -65,7 +65,9 @@
 		},
 		sessionId: null,
 		projectName: '',
+		projectDocument: null,
 		metadata: null,
+		runtimeLogging: {},
 		activeTool: 'projects',
 		scale: 1,
 		panX: 0,
@@ -116,8 +118,21 @@
 		editPending: false,
 		operationQueue: [],
 		operationIdleResolvers: [],
+		localPreviewOperations: [],
+		localOperationCounter: 0,
+		clientRenderer: null,
+		clientRenderReady: false,
+		clientRenderLoading: false,
+		serverRevision: 0,
+		renderedRevision: 0,
+		canonicalRenderPending: false,
+		canonicalRenderRequested: false,
+		iconPreviewCache: new Map(),
 		canUndo: false,
 		canRedo: false,
+		historyPending: false,
+		clientHistory: [],
+		clientRedo: [],
 		historyGroup: null,
 		historyCounter: 0,
 		dirty: false,
@@ -148,6 +163,11 @@
 	let previewPatchQueue = Promise.resolve();
 	let overlayRenderFrame = 0;
 	let topologyRequestVersion = 0;
+	let operationFlushTimer = 0;
+	let canonicalRenderTimer = 0;
+	const OPERATION_FLUSH_MS = 80;
+	const CANONICAL_RENDER_IDLE_MS = 520;
+	const MAX_OPERATION_BATCH = 64;
 	const MAX_TERRAIN_STROKE_POINTS = 1024;
 	const MAX_ICON_STROKE_POINTS = 1024;
 
@@ -157,16 +177,88 @@
 		TOPOLOGY_LOGGING: '[nortantis-client-topology]',
 		OPTIMISTIC_RENDER_LOGGING: '[nortantis-client-optimistic]',
 		GESTURE_BATCH_LOGGING: '[nortantis-client-gesture]',
-		PATCH_PIPELINE_LOGGING: '[nortantis-client-patch]'
+		PATCH_PIPELINE_LOGGING: '[nortantis-client-patch]',
+		OPERATION_BATCH_LOGGING: '[nortantis-client-operation-batch]',
+		CANONICAL_RENDER_LOGGING: '[nortantis-client-canonical-render]'
+	};
+
+	const OPERATION_LOGGING_KEYS = {
+		'terrain.brush': 'TERRAIN_BRUSH_LOGGING',
+		'terrain.stroke': 'TERRAIN_STROKE_LOGGING',
+		'region.boundary.draw': 'REGION_BOUNDARY_DRAW_LOGGING',
+		'region.boundary.erase': 'REGION_BOUNDARY_ERASE_LOGGING',
+		'region.paint': 'REGION_PAINT_OPERATION_LOGGING',
+		'region.islands.lasso': 'REGION_ISLANDS_LASSO_LOGGING',
+		'text.add': 'TEXT_ADD_LOGGING',
+		'text.update': 'TEXT_UPDATE_LOGGING',
+		'text.delete': 'TEXT_DELETE_LOGGING',
+		'icon.center.set': 'ICON_CENTER_SET_LOGGING',
+		'icon.center.clear': 'ICON_CENTER_CLEAR_LOGGING',
+		'relief.erase': 'RELIEF_ERASE_LOGGING',
+		'relief.erase.stroke': 'RELIEF_ERASE_STROKE_LOGGING',
+		'trees.center.set': 'TREES_CENTER_SET_LOGGING',
+		'trees.center.clear': 'TREES_CENTER_CLEAR_LOGGING',
+		'trees.stroke': 'TREES_STROKE_LOGGING',
+		'road.add': 'ROAD_ADD_LOGGING',
+		'road.draw': 'ROAD_DRAW_LOGGING',
+		'road.erase': 'ROAD_ERASE_LOGGING',
+		'river.draw': 'RIVER_DRAW_LOGGING',
+		'river.erase': 'RIVER_ERASE_LOGGING'
 	};
 
 	function clientLoggingEnabled(key) {
-		return Boolean(state.metadata?.logging?.[key]);
+		return Boolean(state.runtimeLogging?.[key] ?? state.metadata?.logging?.[key]);
 	}
 
+	function jsonLog(record) {
+		try {
+			return JSON.stringify(record, (_key, value) => {
+				if (typeof value === 'bigint') return value.toString();
+				if (value instanceof Error) return { name: value.name, message: value.message, stack: value.stack };
+				return value;
+			});
+		} catch (error) {
+			return JSON.stringify({ scope: 'client', event: 'log:serialization-error', error: String(error) });
+		}
+	}
+
+	const noisyClientLogAt = new Map();
 	function clientLog(key, event, details = {}) {
 		if (!clientLoggingEnabled(key)) return;
-		console.debug(`${CLIENT_LOG_PREFIXES[key] || '[nortantis-client]'} ${event}`, details);
+		// Pointer-move traces can overwhelm DevTools and become measurable UI work when every
+		// logging flag is enabled. Keep operation logs lossless, but sample the two hottest
+		// diagnostic streams while retaining their JSON payload and duration fields.
+		const noisy = (key === 'TOPOLOGY_LOGGING' && event === 'selection:local')
+			|| (key === 'BRUSH_GHOST_LOGGING' && event === 'render');
+		if (noisy) {
+			const now = performance.now();
+			const id = `${key}:${event}`;
+			if (now - (noisyClientLogAt.get(id) || 0) < 100) return;
+			noisyClientLogAt.set(id, now);
+		}
+		console.log(jsonLog({ timestamp: new Date().toISOString(), scope: 'client', flag: key, event, ...details }));
+	}
+
+	function clientOperationLog(command, event, details = {}) {
+		const type = command?.type;
+		const key = OPERATION_LOGGING_KEYS[type];
+		if (!key || !clientLoggingEnabled(key)) return;
+		console.log(jsonLog({ timestamp: new Date().toISOString(), scope: 'operation', type, flag: key, event, operationId: command?.clientOperationId ?? null, ...details }));
+	}
+
+	async function loadRuntimeConfig() {
+		const startedAt = performance.now();
+		try {
+			const response = await fetch('/editor/api/config', { cache: 'no-store' });
+			if (!response.ok) throw new Error(`HTTP ${response.status}`);
+			const config = await response.json();
+			state.runtimeLogging = config?.logging && typeof config.logging === 'object' ? { ...config.logging } : {};
+			if (state.metadata) setSessionMetadata(state.metadata);
+			clientLog('PROJECTS_LOGGING', 'config:loaded', { durationMs: Math.round((performance.now() - startedAt) * 10) / 10, runtimeBuild: String(config?.runtimeBuild || 'unknown'), enabledFlagCount: Object.values(state.runtimeLogging).filter(Boolean).length });
+		} catch (error) {
+			state.runtimeLogging = {};
+			console.warn(jsonLog({ timestamp: new Date().toISOString(), scope: 'client', event: 'config:error', durationMs: Math.round((performance.now() - startedAt) * 10) / 10, error: String(error) }));
+		}
 	}
 
 	function normalizeTheme(value) {
@@ -229,6 +321,132 @@
 	}
 
 	renderSideFire();
+
+	function createClientRenderer() {
+		if (state.clientRenderer) return state.clientRenderer;
+		const factory = window.NortantisClientRenderer?.createNortantisClientRenderer;
+		if (typeof factory !== 'function') return null;
+		try {
+			state.clientRenderer = factory({
+				mapSurface,
+				mapCanvas: map,
+				optimisticCanvas: optimisticMap,
+				svgOverlay: overlay,
+				log: (flag, event, payload) => clientLog(flag, event, payload)
+			});
+			state.clientRenderer?.setSession({ sessionId: state.sessionId, projectName: state.projectName });
+			if (state.metadata) state.clientRenderer?.setMetadata(state.metadata);
+			if (state.topology) state.clientRenderer?.setTopology(state.topology);
+			return state.clientRenderer;
+		} catch (error) {
+			clientLog('CLIENT_RENDERER_LOGGING', 'init:error', { error: String(error) });
+			return null;
+		}
+	}
+
+	function clientRenderer() {
+		return state.clientRenderer || createClientRenderer();
+	}
+
+	function clientProjectRuntime() {
+		return window.NortantisClientRenderer?.ProjectRuntime || null;
+	}
+
+	async function loadClientProject(result, { resetView = true } = {}) {
+		if (!result?.model) throw new Error('Client project model is unavailable');
+		const renderer = clientRenderer();
+		if (!renderer) throw new Error('Client renderer is unavailable');
+		state.projectDocument = result.raw || null;
+		const model = result.model;
+		setSessionMetadata(model.metadata || { width: model.settings?.mapWidth, height: model.settings?.mapHeight });
+		const width = Math.max(1, Number(model.settings?.mapWidth || model.metadata?.width || 1));
+		const height = Math.max(1, Number(model.settings?.mapHeight || model.metadata?.height || width));
+		map.width = width;
+		map.height = height;
+		mapSurface.style.width = `${width}px`;
+		mapSurface.style.height = `${height}px`;
+		resizeOptimisticMap();
+		overlay.setAttribute('width', String(width));
+		overlay.setAttribute('height', String(height));
+		overlay.setAttribute('viewBox', `0 0 ${width} ${height}`);
+		const context = map.getContext('2d');
+		if (context) {
+			const color = model.settings?.oceanColor || [91, 128, 143, 255];
+			context.fillStyle = `rgba(${color[0]},${color[1]},${color[2]},${(color[3] ?? 255) / 255})`;
+			context.fillRect(0, 0, width, height);
+		}
+		await renderer.loadRenderModel(model);
+		state.clientRenderReady = Boolean(renderer.isRenderModelReady?.());
+		state.clientRenderLoading = false;
+		if (!state.clientRenderReady) throw new Error('Client renderer failed to initialize');
+		syncTopologyFromClientRenderer();
+		if (resetView || !state.hasFit) fit(); else applyTransform();
+		renderOverlay();
+		redrawOptimisticMap();
+	}
+
+	function syncClientRendererSession() {
+		clientRenderer()?.setSession({ sessionId: state.sessionId, projectName: state.projectName });
+	}
+
+	function syncClientRendererMetadata() {
+		clientRenderer()?.setMetadata(state.metadata);
+	}
+
+	function syncClientRendererTopology() {
+		clientRenderer()?.setTopology(state.topology);
+	}
+
+	function syncClientRendererBaseMap() {
+		if (!map.width || !map.height) return;
+		clientRenderer()?.syncBaseMapFromCanvas(map);
+	}
+
+	function syncTopologyFromClientRenderer() {
+		const renderer = clientRenderer();
+		if (!state.sessionId || !state.clientRenderReady || !renderer?.getEditorTopology) return false;
+		const polygons = renderer.getEditorTopology();
+		if (!Array.isArray(polygons) || !polygons.length) return false;
+		state.topology = buildTopology(polygons);
+		state.topologySessionId = state.sessionId;
+		return true;
+	}
+
+	async function refreshClientRenderModel(sessionId = state.sessionId) {
+		const renderer = clientRenderer();
+		if (!renderer || !sessionId || sessionId !== state.sessionId) return false;
+		state.clientRenderReady = Boolean(renderer.isRenderModelReady?.());
+		if (state.clientRenderReady) syncTopologyFromClientRenderer();
+		return state.clientRenderReady;
+	}
+
+	function syncClientRendererBrushGhost() {
+		const brush = brushFeedback();
+		const renderer = clientRenderer();
+		if (!renderer) return false;
+		if (!brush || !state.cursorPoint) {
+			renderer.clearBrushGhost();
+			return true;
+		}
+		renderer.renderBrushGhost({
+			tool: state.activeTool,
+			mode: brush.mode || state.terrainMode,
+			projectPoint: state.cursorPoint,
+			radius: brush.radius,
+			edges: state.brushEdges,
+			polygons: state.brushPolygons
+		});
+		return true;
+	}
+
+	function clearClientRenderer() {
+		state.clientRenderRequestId = (state.clientRenderRequestId || 0) + 1;
+		state.clientRenderReady = false;
+		state.clientRenderLoading = false;
+		state.clientRenderer?.clear();
+	}
+
+	createClientRenderer();
 
 	function label(key, params = {}) {
 		const value = typeof state.labels[key] === 'string' ? state.labels[key] : '';
@@ -756,13 +974,18 @@
 	}
 
 	function setSessionMetadata(metadata) {
-		state.metadata = metadata || null;
+		state.metadata = metadata ? { ...metadata, logging: { ...(metadata.logging || {}), ...(state.runtimeLogging || {}) } } : null;
+		metadata = state.metadata;
 		state.canUndo = Boolean(metadata?.canUndo);
 		state.canRedo = Boolean(metadata?.canRedo);
+		if (Number.isFinite(Number(metadata?.revision))) state.serverRevision = Number(metadata.revision);
+		if (Number.isFinite(Number(metadata?.renderedRevision)))
+			state.renderedRevision = Number(metadata.renderedRevision);
 		closeTextTypeDropdown();
 		fillTextTypes();
 		renderHistoryControls();
 		renderViewControls();
+		syncClientRendererMetadata();
 	}
 
 	function setStatus(text) {
@@ -1099,6 +1322,8 @@
 					if (resetView || !state.hasFit) fit();
 					else applyTransform();
 					renderOverlay();
+					redrawOptimisticMap();
+					syncClientRendererBaseMap();
 					onReady?.();
 				}
 				image.close?.();
@@ -1129,6 +1354,7 @@
 				const decodedAt = performance.now();
 				if (version === state.previewVersion) {
 					map.getContext('2d')?.drawImage(image, Number(bounds.x), Number(bounds.y));
+					syncClientRendererBaseMap();
 				}
 				image.close?.();
 				clientLog('PATCH_PIPELINE_LOGGING', 'patch:applied', {
@@ -1159,7 +1385,11 @@
 		const scale = Math.min(32 / map.width, 32 / map.height);
 		const width = map.width * scale;
 		const height = map.height * scale;
-		context.drawImage(map, (32 - width) / 2, (32 - height) / 2, width, height);
+		const x = (32 - width) / 2;
+		const y = (32 - height) / 2;
+		context.drawImage(map, x, y, width, height);
+		if (optimisticMap?.width && optimisticMap?.height)
+			context.drawImage(optimisticMap, x, y, width, height);
 		return thumbnail.toDataURL('image/jpeg', 0.82).slice('data:image/jpeg;base64,'.length);
 	}
 
@@ -1189,6 +1419,11 @@
 		state.selectedText = null;
 		state.selectedAsset = null;
 		state.iconAssets = null;
+		state.iconPreviewCache.clear();
+		state.clientRenderReady = false;
+		state.clientRenderLoading = false;
+		state.serverRevision = 0;
+		state.renderedRevision = 0;
 		state.pathPreviewPoints = [];
 		state.pathPreviewPolygons = [];
 		state.pathPreviewEdges = [];
@@ -1244,6 +1479,7 @@
 		topologyRequestVersion += 1;
 		state.topology = null;
 		state.topologySessionId = null;
+		syncClientRendererTopology();
 		state.topologyLoading = false;
 	}
 
@@ -1335,32 +1571,15 @@
 	}
 
 	async function loadTopology(sessionId = state.sessionId) {
-		if (!sessionId || state.topologyLoading) return;
-		const version = ++topologyRequestVersion;
-		state.topologyLoading = true;
+		if (!sessionId || sessionId !== state.sessionId) return;
 		const startedAt = performance.now();
-		clientLog('TOPOLOGY_LOGGING', 'request:start', { sessionId });
+		state.topologyLoading = true;
 		try {
-			const json = await postJson('/api/editor/session/topology', { sessionId });
-			if (version !== topologyRequestVersion || sessionId !== state.sessionId) return;
-			if (json.metadata) setSessionMetadata(json.metadata);
-			state.topology = buildTopology(Array.isArray(json.polygons) ? json.polygons : []);
-			state.topologySessionId = sessionId;
-			clientLog('TOPOLOGY_LOGGING', 'request:success', {
-				durationMs: Math.round(performance.now() - startedAt),
-				polygonCount: state.topology.polygons.length
-			});
+			if (!syncTopologyFromClientRenderer()) throw new Error('Client topology is unavailable');
+			clientLog('TOPOLOGY_LOGGING', 'local:ready', { durationMs: Math.round(performance.now() - startedAt), polygonCount: state.topology?.polygons?.length || 0 });
 			if (state.cursorPoint) updateBrushFeedback(state.cursorPoint);
-		} catch (error) {
-			if (version !== topologyRequestVersion || sessionId !== state.sessionId) return;
-			state.topology = null;
-			state.topologySessionId = null;
-			clientLog('TOPOLOGY_LOGGING', 'request:error', {
-				durationMs: Math.round(performance.now() - startedAt),
-				error: String(error)
-			});
 		} finally {
-			if (version === topologyRequestVersion) state.topologyLoading = false;
+			state.topologyLoading = false;
 		}
 	}
 
@@ -1427,10 +1646,10 @@
 	}
 
 	function optimisticFill(mode) {
-		if (mode === 'water') return 'rgba(42, 104, 148, 0.68)';
+		if (mode === 'water') return state.metadata?.oceanColor || 'rgba(42, 104, 148, 0.92)';
 		if (mode === 'trees') return 'rgba(55, 126, 69, 0.58)';
 		if (mode === 'erase') return 'rgba(166, 73, 60, 0.46)';
-		return 'rgba(181, 132, 70, 0.62)';
+		return state.metadata?.landColor || 'rgba(181, 132, 70, 0.92)';
 	}
 
 	function drawOptimisticPolygon(polygon, mode, context = optimisticContext()) {
@@ -1443,14 +1662,262 @@
 			else context.lineTo(preview.x, preview.y);
 		});
 		context.closePath();
-		context.fillStyle = optimisticFill(mode);
+		const fill = optimisticFill(mode);
+		context.fillStyle = fill;
 		context.fill();
+		context.strokeStyle = fill;
+		context.lineWidth = 1.25;
+		context.stroke();
+	}
+
+	function pointInsidePolygon(point, polygon) {
+		let inside = false;
+		const points = polygon?.points || [];
+		for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+			const [xi, yi] = points[i];
+			const [xj, yj] = points[j];
+			const intersects =
+				yi > point.y !== yj > point.y &&
+				point.x < ((xj - xi) * (point.y - yi)) / ((yj - yi) || Number.EPSILON) + xi;
+			if (intersects) inside = !inside;
+		}
+		return inside;
+	}
+
+	function operationStrokePoints(command) {
+		const sourcePoints = Array.isArray(command?.clientBoundaryPoints) ? command.clientBoundaryPoints : command?.points;
+		if (Array.isArray(sourcePoints))
+			return sourcePoints
+				.filter((point) => Array.isArray(point) && point.length >= 2)
+				.map(([x, y]) => ({ x: Number(x), y: Number(y) }));
+		if (Number.isFinite(Number(command?.x)) && Number.isFinite(Number(command?.y)))
+			return [{ x: Number(command.x), y: Number(command.y) }];
+		return [];
+	}
+
+	function polygonsForOperationStroke(command) {
+		if (!topologyReady()) return [];
+		const radius = Math.max(1, Number(command.radius) || 1);
+		const selected = new Map();
+		for (const point of operationStrokePoints(command))
+			for (const polygon of selectTopologyPolygons(point, radius)) selected.set(polygon.index, polygon);
+		return [...selected.values()];
+	}
+
+	function polygonsForClientCenterIds(command) {
+		if (!topologyReady() || !Array.isArray(command?.clientCenterIds)) return [];
+		return command.clientCenterIds
+			.map((id) => state.topology.byId.get(Number(id)))
+			.filter(Boolean);
+	}
+
+	function closestTopologyPolygon(point) {
+		if (!topologyReady()) return null;
+		const candidates = topologyCandidates(point, 64);
+		let closest = null;
+		let distance = Number.POSITIVE_INFINITY;
+		for (const polygon of candidates.length ? candidates : state.topology.polygons) {
+			if (pointInsidePolygon(point, polygon)) return polygon;
+			const dx = polygon.center[0] - point.x;
+			const dy = polygon.center[1] - point.y;
+			const next = dx * dx + dy * dy;
+			if (next < distance) {
+				distance = next;
+				closest = polygon;
+			}
+		}
+		return closest;
+	}
+
+	function drawPreviewPath(context, command, color, width, dashed = false) {
+		const points = operationStrokePoints(command);
+		if (points.length < 2) return;
+		context.save();
+		context.beginPath();
+		points.forEach((point, index) => {
+			const preview = projectToPreview(point);
+			if (!index) context.moveTo(preview.x, preview.y);
+			else context.lineTo(preview.x, preview.y);
+		});
+		context.strokeStyle = color;
+		context.lineWidth = Math.max(2, (Number(command.width) || width) * (map.width / state.metadata.width));
+		context.lineCap = 'round';
+		context.lineJoin = 'round';
+		if (dashed) context.setLineDash([8, 6]);
+		context.stroke();
+		context.restore();
+	}
+
+	function drawTextPreview(context, command) {
+		if (!Number.isFinite(Number(command.x)) || !Number.isFinite(Number(command.y))) return;
+		const point = projectToPreview({ x: Number(command.x), y: Number(command.y) });
+		const style = state.metadata?.textStyles?.[command.textType] || FALLBACK_TEXT_STYLES[command.textType] || FALLBACK_TEXT_STYLES.Other_mountains;
+		const scale = map.width / Math.max(1, state.metadata.width);
+		const size = Math.max(10, Number(style?.size || 24) * scale);
+		context.save();
+		context.font = `${style?.italic ? 'italic ' : ''}${style?.weight || 400} ${size}px ${style?.fontFamily || 'Georgia'}`;
+		context.textAlign = 'center';
+		context.textBaseline = 'middle';
+		context.lineWidth = Math.max(2, size * 0.12);
+		context.strokeStyle = 'rgba(25, 18, 13, .78)';
+		context.fillStyle = style?.color || 'rgba(250, 249, 217, 1)';
+		context.strokeText(String(command.text || ''), point.x, point.y);
+		context.fillText(String(command.text || ''), point.x, point.y);
+		context.restore();
+	}
+
+	function iconPreviewKey(command) {
+		return `${command?.iconKind || ''}:${command?.artPack || ''}:${command?.groupId || ''}:${command?.iconName || ''}`;
+	}
+
+	function drawIconPreview(context, command) {
+		const point = projectToPreview({ x: Number(command.x), y: Number(command.y) });
+		const cached = state.iconPreviewCache.get(iconPreviewKey(command));
+		const size = Math.max(24, 54 * (map.width / Math.max(1, state.metadata.width)));
+		if (cached?.complete && cached.naturalWidth) {
+			const ratio = cached.naturalHeight / cached.naturalWidth;
+			context.drawImage(cached, point.x - size / 2, point.y - (size * ratio) / 2, size, size * ratio);
+			return;
+		}
+		context.save();
+		context.beginPath();
+		context.arc(point.x, point.y, size * 0.35, 0, Math.PI * 2);
+		context.fillStyle = 'rgba(236, 204, 128, .78)';
+		context.fill();
+		context.restore();
+	}
+
+	function drawTreeStrokePreview(context, command) {
+		const polygons = polygonsForClientCenterIds(command);
+		if (!polygons.length) {
+			for (const polygon of polygonsForOperationStroke(command)) drawOptimisticPolygon(polygon, 'trees', context);
+			return;
+		}
+		const key = `trees:${command?.artPack || ''}:${command?.treeType || ''}:${command?.previewIconName || ''}`;
+		const image = state.iconPreviewCache.get(key);
+		const scale = map.width / Math.max(1, state.metadata.width);
+		const size = Math.max(10, 26 * scale);
+		context.save();
+		context.globalAlpha = Math.max(0.45, Math.min(0.95, Number(command.density) || 0.5));
+		for (const polygon of polygons) {
+			const point = projectToPreview({ x: polygon.center[0], y: polygon.center[1] });
+			if (image?.complete && image.naturalWidth) {
+				const ratio = image.naturalHeight / image.naturalWidth;
+				context.drawImage(image, point.x - size / 2, point.y - size * ratio / 2, size, size * ratio);
+			} else {
+				context.beginPath();
+				context.arc(point.x, point.y, size * 0.28, 0, Math.PI * 2);
+				context.fillStyle = 'rgba(55, 126, 69, .88)';
+				context.fill();
+			}
+		}
+		context.restore();
+	}
+
+	function drawClientOperationPreview(entry, context) {
+		const command = entry?.command;
+		const type = command?.type;
+		if (!type || !state.metadata) return;
+		if (type === 'terrain.stroke' || type === 'terrain.brush') {
+			const polygons = polygonsForClientCenterIds(command);
+			for (const polygon of polygons.length ? polygons : polygonsForOperationStroke(command))
+				drawOptimisticPolygon(polygon, command.mode === 'water' ? 'water' : 'land', context);
+			return;
+		}
+		if (type === 'trees.center.set' || type === 'trees.stroke') {
+			drawTreeStrokePreview(context, command);
+			return;
+		}
+		if (type === 'trees.center.clear' || type === 'relief.erase' || type === 'relief.erase.stroke') {
+			const polygons = polygonsForClientCenterIds(command);
+			for (const polygon of polygons.length ? polygons : polygonsForOperationStroke(command)) drawOptimisticPolygon(polygon, 'erase', context);
+			return;
+		}
+		if (type === 'region.paint') {
+			const preparedPolygons = polygonsForClientCenterIds(command);
+			const point = operationStrokePoints(command)[0];
+			const target = point ? closestTopologyPolygon(point) : null;
+			const related = preparedPolygons.length
+				? preparedPolygons
+				: target ? (target.regionId == null ? [target] : state.topology.polygons.filter((polygon) => polygon.regionId === target.regionId)) : [];
+			if (!related.length) return;
+			context.save();
+			context.globalAlpha = 1;
+			for (const polygon of related) {
+				context.beginPath();
+				polygon.points.forEach(([x, y], index) => {
+					const p = projectToPreview({ x, y });
+					if (!index) context.moveTo(p.x, p.y);
+					else context.lineTo(p.x, p.y);
+				});
+				context.closePath();
+				const fill = command.color || '#b9945d';
+				context.fillStyle = fill;
+				context.fill();
+				context.strokeStyle = fill; context.lineWidth = 1.25; context.stroke();
+			}
+			context.restore();
+			return;
+		}
+		if (type === 'region.islands.lasso') {
+			const lasso = operationStrokePoints(command);
+			if (lasso.length < 3 || !topologyReady()) return;
+			context.save();
+			context.globalAlpha = 1;
+			for (const polygon of state.topology.polygons) {
+				const center = { x: polygon.center[0], y: polygon.center[1] };
+				if (!pointInsidePolygon(center, { points: lasso.map(({ x, y }) => [x, y]) })) continue;
+				context.beginPath();
+				polygon.points.forEach(([x, y], index) => {
+					const p = projectToPreview({ x, y });
+					if (!index) context.moveTo(p.x, p.y);
+					else context.lineTo(p.x, p.y);
+				});
+				context.closePath();
+				const fill = command.color || '#b9945d';
+				context.fillStyle = fill;
+				context.fill();
+				context.strokeStyle = fill; context.lineWidth = 1.25; context.stroke();
+			}
+			context.restore();
+			return;
+		}
+		if (type === 'region.boundary.draw') return drawPreviewPath(context, command, 'rgba(245, 222, 156, .95)', 3);
+		if (type === 'region.boundary.erase') return drawPreviewPath(context, command, 'rgba(196, 74, 63, .9)', 6, true);
+		if (type === 'road.add' || type === 'road.draw') return drawPreviewPath(context, command, 'rgba(88, 61, 41, .95)', 3);
+		if (type === 'road.erase') return drawPreviewPath(context, command, 'rgba(196, 74, 63, .9)', 7, true);
+		if (type === 'river.draw') return drawPreviewPath(context, command, 'rgba(73, 146, 204, .96)', 3);
+		if (type === 'river.erase') return drawPreviewPath(context, command, 'rgba(196, 74, 63, .9)', 7, true);
+		if (type === 'text.add' || type === 'text.update') return drawTextPreview(context, command);
+		if (type === 'text.delete' && Number.isFinite(Number(command.previewX)) && Number.isFinite(Number(command.previewY))) {
+			const point = projectToPreview({ x: Number(command.previewX), y: Number(command.previewY) });
+			context.save();
+			context.fillStyle = 'rgba(196, 74, 63, .42)';
+			context.fillRect(point.x - 80, point.y - 24, 160, 48);
+			context.restore();
+			return;
+		}
+		if (type === 'icon.center.set') return drawIconPreview(context, command);
+		if (type === 'icon.center.clear') {
+			const point = projectToPreview({ x: Number(command.x), y: Number(command.y) });
+			context.save();
+			context.strokeStyle = 'rgba(196, 74, 63, .95)';
+			context.lineWidth = 4;
+			context.beginPath();
+			context.moveTo(point.x - 12, point.y - 12);
+			context.lineTo(point.x + 12, point.y + 12);
+			context.moveTo(point.x + 12, point.y - 12);
+			context.lineTo(point.x - 12, point.y + 12);
+			context.stroke();
+			context.restore();
+		}
 	}
 
 	function redrawOptimisticMap() {
 		const context = optimisticContext();
 		if (!context) return;
 		context.clearRect(0, 0, optimisticMap.width, optimisticMap.height);
+		for (const operation of state.localPreviewOperations) drawClientOperationPreview(operation, context);
 		for (const [centerId, optimistic] of state.optimisticCells) {
 			const polygon = optimistic.polygon || state.topology?.byId.get(centerId);
 			if (polygon) drawOptimisticPolygon(polygon, optimistic.mode, context);
@@ -1460,6 +1927,7 @@
 	function clearOptimisticState() {
 		state.optimisticCells.clear();
 		state.terrainOptimisticCommits.clear();
+		state.localPreviewOperations = [];
 		state.terrainGesture = null;
 		state.iconGesture = null;
 		optimisticContext()?.clearRect(0, 0, optimisticMap.width, optimisticMap.height);
@@ -1491,13 +1959,6 @@
 		for (const [centerId, optimistic] of [...state.optimisticCells]) {
 			if (optimistic?.token !== commit.token) continue;
 			state.optimisticCells.delete(centerId);
-			if (succeeded && commit.kind === 'terrain') {
-				const polygon = state.topology?.byId.get(centerId);
-				if (polygon) {
-					polygon.isWater = commit.mode === 'water';
-					polygon.isLake = false;
-				}
-			}
 			cleared += 1;
 		}
 		redrawOptimisticMap();
@@ -1508,26 +1969,50 @@
 		});
 	}
 
-	function addServerTerrainPreviewToOptimisticFill(request, polygons) {
-		if (
-			request.type !== 'terrain.brush' ||
-			!request.terrainToken ||
-			!Array.isArray(polygons) ||
-			!polygons.length
-		)
-			return;
-		const commit = state.terrainOptimisticCommits.get(request.terrainToken);
+	function retireTransientOptimisticCommit(commit) {
 		if (!commit) return;
-		for (const polygon of polygons) {
-			if (Number.isInteger(polygon?.index)) commit.centerIds.add(polygon.index);
+		state.terrainOptimisticCommits.delete(commit.token);
+		for (const [centerId, optimistic] of [...state.optimisticCells])
+			if (optimistic?.token === commit.token) state.optimisticCells.delete(centerId);
+		redrawOptimisticMap();
+	}
+
+	function addLocalPreviewOperation(command) {
+		if (command?.type === 'region.paint' && Number.isInteger(Number(command.clientTargetRegionId))) {
+			state.localPreviewOperations = state.localPreviewOperations.filter((operation) =>
+				operation.command?.type !== 'region.paint'
+				|| Number(operation.command?.clientTargetRegionId) !== Number(command.clientTargetRegionId));
 		}
-		addOptimisticPolygons(polygons, commit.mode, commit.token);
-		clientLog('OPTIMISTIC_RENDER_LOGGING', 'terrain:server-preview-applied', {
-			token: commit.token,
-			polygonCount: polygons.length,
-			totalCenterCount: commit.centerIds.size
+		const entry = {
+			id: ++state.localOperationCounter,
+			command: JSON.parse(JSON.stringify(command)),
+			serverRevision: null
+		};
+		state.localPreviewOperations.push(entry);
+		clientOperationLog(command, 'preview:local', { localOperationId: entry.id });
+		redrawOptimisticMap();
+		return entry;
+	}
+
+	function removeLocalPreviewOperation(localOperationId) {
+		if (!localOperationId) return;
+		state.localPreviewOperations = state.localPreviewOperations.filter(
+			(operation) => operation.id !== localOperationId
+		);
+		redrawOptimisticMap();
+	}
+
+	function acknowledgeLocalPreviewOperation(localOperationId, revision) {
+		const operation = state.localPreviewOperations.find((entry) => entry.id === localOperationId);
+		if (!operation) return;
+		operation.serverRevision = revision;
+		clientOperationLog(operation.command, 'server:acknowledged', {
+			localOperationId,
+			revision
 		});
 	}
+
+	function addServerTerrainPreviewToOptimisticFill() {}
 
 	function renderOverlay() {
 		if (overlayRenderFrame) return;
@@ -1549,18 +2034,19 @@
 		} else {
 			state.pathPreviewPolygons.forEach((polygon) => appendOverlayPolygon(polygon, 'path-cell'));
 		}
-		if (state.brushEdges.length) {
-			state.brushEdges
-				.filter((edge) => edge.internal)
-				.forEach((edge) => appendOverlayPath(edge.points, 'brush-edge-internal'));
-			state.brushEdges
-				.filter((edge) => !edge.internal)
-				.forEach((edge) => appendOverlayPath(edge.points, 'brush-edge-boundary'));
-		} else {
-			state.brushPolygons.forEach((polygon) => appendOverlayPolygon(polygon, 'brush-cell'));
+		const brushRenderedByClient = syncClientRendererBrushGhost();
+		if (!brushRenderedByClient) {
+			if (state.brushEdges.length) {
+				state.brushEdges
+					.filter((edge) => edge.internal)
+					.forEach((edge) => appendOverlayPath(edge.points, 'brush-edge-internal'));
+				state.brushEdges
+					.filter((edge) => !edge.internal)
+					.forEach((edge) => appendOverlayPath(edge.points, 'brush-edge-boundary'));
+			}
 		}
 		const brush = brushFeedback();
-		if (brush && state.cursorPoint) {
+		if (!brushRenderedByClient && brush && state.cursorPoint) {
 			const point = projectToPreview(state.cursorPoint);
 			const radius = (brush.radius / state.metadata.width) * map.width;
 			const circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
@@ -1671,9 +2157,7 @@
 			renderOverlay();
 			return;
 		}
-		// Terrain preview must use the canonical server-side center selection.
-		// The local topology lookup is intentionally retained only for icon brushes.
-		if (state.activeTool !== 'terrain' && topologyReady()) {
+		if (topologyReady()) {
 			if (state.drawing && state.activeTool === 'icons') {
 				state.brushPolygons = [];
 				state.brushEdges = [];
@@ -1702,111 +2186,63 @@
 	}
 
 	async function requestBrushSelection(request) {
-		if (brushSelectionPending) {
-			queuedBrushSelection = request;
-			return;
-		}
-		brushSelectionPending = true;
-		try {
-			try {
-				const json = await postJson('/api/editor/session/brush-selection', {
-					sessionId: state.sessionId,
-					command: {
-						type: request.type,
-						x: request.point.x,
-						y: request.point.y,
-						radius: request.radius
-					}
-				});
-				const polygons = Array.isArray(json.polygons) ? json.polygons : [];
-				addServerTerrainPreviewToOptimisticFill(request, polygons);
-				if (request.version !== brushSelectionVersion) return;
-				state.brushPolygons = polygons;
-				state.brushEdges = Array.isArray(json.edges) ? json.edges : [];
-				renderOverlay();
-			} catch {
-				if (request.version !== brushSelectionVersion) return;
-				state.brushPolygons = [];
-				state.brushEdges = [];
-				renderOverlay();
-			}
-		} finally {
-			brushSelectionPending = false;
-			if (queuedBrushSelection) {
-				const next = queuedBrushSelection;
-				queuedBrushSelection = null;
-				void requestBrushSelection(next);
-			}
-		}
+		if (!topologyReady()) await loadTopology(state.sessionId);
+		if (request.version !== brushSelectionVersion) return;
+		state.brushPolygons = topologyReady() ? selectTopologyPolygons(request.point, request.radius) : [];
+		state.brushEdges = [];
+		renderOverlay();
 	}
 
 	function schedulePathPreview(points, type, radius) {
-		state.pathPreviewPoints = [];
-		state.pathPreviewPolygons = [];
-		state.pathPreviewEdges = [];
-		renderOverlay();
 		window.clearTimeout(pathPreviewTimer);
-		const version = ++pathPreviewVersion;
-		if (!state.sessionId || points.length < 2) return;
-		pathPreviewTimer = window.setTimeout(
-			() => void requestPathPreview({ points, type, radius, version }),
-			70
-		);
-	}
-
-	async function requestPathPreview(request) {
-		if (pathPreviewPending) {
-			queuedPathPreview = request;
-			return;
+		pathPreviewVersion += 1;
+		queuedPathPreview = null;
+		state.pathPreviewPoints = [...points];
+		state.pathPreviewEdges = [];
+		state.pathPreviewPolygons = [];
+		if (type === 'region.islands.lasso' && points.length >= 3 && topologyReady()) {
+			const shape = { points: points.map(({ x, y }) => [x, y]) };
+			state.pathPreviewPolygons = state.topology.polygons.filter((polygon) =>
+				pointInsidePolygon({ x: polygon.center[0], y: polygon.center[1] }, shape)
+			);
 		}
-		pathPreviewPending = true;
-		try {
-			try {
-				const json = await postJson('/api/editor/session/path-preview', {
-					sessionId: state.sessionId,
-					command: { type: request.type, points: request.points, radius: request.radius }
-				});
-				if (request.version !== pathPreviewVersion) return;
-				state.pathPreviewPoints = Array.isArray(json.points)
-					? json.points.map(([x, y]) => ({ x, y }))
-					: [];
-				state.pathPreviewPolygons = Array.isArray(json.polygons) ? json.polygons : [];
-				state.pathPreviewEdges = Array.isArray(json.edges) ? json.edges : [];
-				renderOverlay();
-			} catch {
-				if (request.version !== pathPreviewVersion) return;
-				state.pathPreviewPoints = [];
-				state.pathPreviewPolygons = [];
-				state.pathPreviewEdges = [];
-				renderOverlay();
-			}
-		} finally {
-			pathPreviewPending = false;
-			if (queuedPathPreview) {
-				const next = queuedPathPreview;
-				queuedPathPreview = null;
-				void requestPathPreview(next);
-			}
-		}
+		clientLog('OPTIMISTIC_RENDER_LOGGING', 'path-preview:local', {
+			type,
+			pointCount: points.length,
+			radius,
+			polygonCount: state.pathPreviewPolygons.length
+		});
+		renderOverlay();
 	}
 
 	async function openProject(data) {
 		if (!data?.projectId || !data?.projectBase64) return;
+		const runtime = clientProjectRuntime();
+		if (!runtime) { setStatus(label('genericError')); return; }
 		const workspaceRequestId = ++state.workspaceRequestId;
 		window.clearTimeout(pathPreviewTimer);
 		pathPreviewVersion += 1;
 		queuedPathPreview = null;
 		state.sessionId = data.projectId;
 		state.projectName = data.name || label('editorTitle');
+		state.projectDocument = null;
+		state.clientRenderReady = false;
+		state.clientRenderLoading = true;
+		syncClientRendererSession();
 		state.hasFit = false;
 		state.dirty = false;
 		state.selectedText = null;
 		state.iconAssets = null;
+		state.iconPreviewCache.clear();
 		state.selectedAsset = null;
+		state.serverRevision = 0;
+		state.renderedRevision = 0;
 		resetTopology();
 		clearOptimisticState();
 		state.historyGroup = null;
 		clearOperationQueue();
+		state.clientHistory = [];
+		state.clientRedo = [];
 		state.canUndo = false;
 		state.canRedo = false;
 		state.pathPreviewPoints = [];
@@ -1815,54 +2251,19 @@
 		emptyWorkspace.hidden = true;
 		renderHostState();
 		showLoading(label('loadingProject'), label('opening'), 8);
-		let previewReady = Promise.resolve();
-		let loadingFinished = false;
-		const finishLoading = () => {
-			if (loadingFinished) return;
-			loadingFinished = true;
-			void previewReady.finally(() => {
-				if (workspaceRequestId === state.workspaceRequestId) hideLoading();
-			});
-		};
 		try {
-			const response = await fetch('/api/editor/session/open-stream', {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({
-					sessionId: state.sessionId,
-					projectBase64: data.projectBase64,
-					previewMaxDimensionPixels: data.previewMaxDimensionPixels || 1024
-				})
-			});
-			if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`);
-			await readSse(response.body, (event, payload) => {
-				if (workspaceRequestId !== state.workspaceRequestId) return;
-				if (event === 'phase') {
-					const phase = JSON.parse(payload);
-					byId('loadingText').textContent =
-						state.labels.phases[phase.key] || label('phaseStarting');
-					setLoadingProgress(PHASE_PROGRESS[phase.key] ?? phase.progress ?? 10);
-				}
-				if (event === 'result') {
-					const result = JSON.parse(payload);
-					setSessionMetadata(result.metadata);
-					previewReady = setPreview(result.previewBase64, true, () => {
-						publishProjectThumbnail(false);
-						void loadTopology(state.sessionId);
-					});
-					setStatus(label('ready'));
-				}
-				if (event === 'done') {
-					finishLoading();
-					return false;
-				}
-				if (event === 'error') throw new Error('projectOpenFailed');
-				return true;
-			});
-		} catch {
+			const result = await runtime.open(data.projectBase64, state.projectName);
+			if (workspaceRequestId !== state.workspaceRequestId) return;
+			setLoadingProgress(65);
+			await loadClientProject(result, { resetView: true });
+			if (workspaceRequestId !== state.workspaceRequestId) return;
+			publishProjectThumbnail(false);
+			setStatus(label('ready'));
+		} catch (error) {
+			clientLog('CLIENT_RENDERER_LOGGING', 'project:open:error', { error: String(error) });
 			if (workspaceRequestId === state.workspaceRequestId) setStatus(label('genericError'));
 		} finally {
-			finishLoading();
+			if (workspaceRequestId === state.workspaceRequestId) { state.clientRenderLoading = false; hideLoading(); }
 		}
 	}
 
@@ -1870,11 +2271,17 @@
 		if (!sessionId) throw new Error('Missing editor session');
 		await whenEditorIdle();
 		if (state.sessionId !== sessionId) throw new Error('Editor session changed');
-		const json = await postJson('/api/editor/session/project', {
-			sessionId,
-			operationId: currentOperationId
-		});
-		return json.projectBase64;
+		const renderer = clientRenderer();
+		const runtime = clientProjectRuntime();
+		if (!renderer?.isRenderModelReady?.() || !runtime) throw new Error('Client project runtime is unavailable');
+		await renderer.whenIdle?.();
+		const model = renderer.exportRenderModel?.();
+		if (!model) throw new Error('Client render model is unavailable');
+		const projectBase64 = await runtime.serialize(state.projectDocument, model);
+		const reopened = await runtime.open(projectBase64, state.projectName);
+		state.projectDocument = reopened.raw;
+		clearOperationQueue();
+		return projectBase64;
 	}
 
 	async function saveProject() {
@@ -1916,11 +2323,14 @@
 			const previewBase64 = createProjectThumbnailBase64();
 			if (previewBase64)
 				state.projectPreviewData[sessionId] = `data:image/jpeg;base64,${previewBase64}`;
+			const imageBase64 = await clientRenderer()?.exportImageBase64?.('jpg', 0.94);
+			if (!imageBase64) throw new Error('Client export image is unavailable');
 			postParent('nortantis:export', {
 				operationId: currentOperationId,
 				projectId: sessionId,
 				projectBase64,
 				previewBase64,
+				imageBase64,
 				format: 'jpg'
 			});
 		} catch {
@@ -1943,12 +2353,14 @@
 			await previewPatchQueue;
 			if (state.sessionId !== sessionId) throw new Error('Editor session changed');
 			const previewBase64 = createProjectThumbnailBase64();
+			const imageBase64 = await clientRenderer()?.exportImageBase64?.('png');
 			postParent('nortantis:print', {
 				operationId: currentOperationId,
 				projectId: sessionId,
 				name: project.name,
 				projectBase64,
-				previewBase64
+				previewBase64,
+				imageBase64
 			});
 		} catch {
 			if (state.sessionId === sessionId) setStatus(label('genericError'));
@@ -1984,22 +2396,26 @@
 	}
 
 	function notifyEditorIdle() {
-		if (state.editPending || state.operationQueue.length) return;
+		if (state.editPending) return;
 		const resolvers = state.operationIdleResolvers.splice(0);
 		resolvers.forEach((resolve) => resolve());
 	}
 
 	function whenEditorIdle() {
-		if (!state.editPending && !state.operationQueue.length) return Promise.resolve();
+		if (!state.editPending) return Promise.resolve();
 		return new Promise((resolve) => state.operationIdleResolvers.push(resolve));
 	}
 
 	function clearOperationQueue() {
-		const queued = state.operationQueue.splice(0);
-		queued.forEach((item) => {
-			settleOptimisticCommit(item.optimisticCommit, false);
-			item.resolve?.(null);
-		});
+		window.clearTimeout(operationFlushTimer);
+		operationFlushTimer = 0;
+		window.clearTimeout(canonicalRenderTimer);
+		canonicalRenderTimer = 0;
+		state.operationQueue.splice(0);
+		state.clientHistory = [];
+		state.clientRedo = [];
+		state.canUndo = false;
+		state.canRedo = false;
 		notifyEditorIdle();
 		renderHistoryControls();
 	}
@@ -2015,131 +2431,173 @@
 		redo.setAttribute('aria-busy', String(state.editPending));
 	}
 
-	function enqueueEditorOperation(
-		kind,
-		payload,
-		{ coalesce = false, optimisticCommit = null } = {}
-	) {
-		if (!state.sessionId) return Promise.resolve(null);
-		const sessionId = state.sessionId;
-		return new Promise((resolve) => {
-			if (coalesce && kind === 'edit') {
-				const previous = state.operationQueue.at(-1);
-				if (
-					previous?.kind === 'edit' &&
-					previous.sessionId === sessionId &&
-					previous.payload.type === payload.type &&
-					previous.payload.historyGroup === payload.historyGroup
-				) {
-					settleOptimisticCommit(previous.optimisticCommit, false);
-					previous.resolve?.(null);
-					state.operationQueue[state.operationQueue.length - 1] = {
-						kind,
-						payload,
-						sessionId,
-						resolve,
-						coalesce,
-						optimisticCommit
-					};
-					return;
+	function clientRenderedOperation(type) {
+		return type === 'terrain.stroke' || type === 'terrain.brush'
+			|| type === 'region.paint' || type === 'region.islands.lasso'
+			|| type === 'region.boundary.draw' || type === 'region.boundary.erase'
+			|| type === 'text.add' || type === 'text.update' || type === 'text.delete'
+			|| type === 'road.add' || type === 'road.draw' || type === 'road.erase'
+			|| type === 'river.draw' || type === 'river.erase'
+			|| type === 'relief.erase' || type === 'relief.erase.stroke'
+			|| type === 'icon.center.clear' || type === 'trees.center.clear';
+	}
+
+	function applyPreparedOperationToTopology(command) {
+		if (!topologyReady() || !Array.isArray(command?.clientCenterIds)) return;
+		const ids = command.clientCenterIds.map(Number).filter(Number.isInteger);
+		if (command.type === 'terrain.stroke' || command.type === 'terrain.brush') {
+			const water = command.mode === 'water';
+			for (const id of ids) {
+				const polygon = state.topology.byId.get(id);
+				if (!polygon) continue;
+				polygon.isWater = water;
+				polygon.isLake = false;
+				if (water) polygon.regionId = null;
+				else if (polygon.regionId == null) {
+					let nearest = null;
+					let distance = Number.POSITIVE_INFINITY;
+					for (const candidate of topologyCandidates({ x: polygon.center[0], y: polygon.center[1] }, 160)) {
+						if (candidate.index === id || candidate.isWater || candidate.regionId == null) continue;
+						const next = Math.hypot(candidate.center[0] - polygon.center[0], candidate.center[1] - polygon.center[1]);
+						if (next < distance) { distance = next; nearest = candidate.regionId; }
+					}
+					polygon.regionId = nearest;
 				}
 			}
-			state.operationQueue.push({ kind, payload, sessionId, resolve, coalesce, optimisticCommit });
-			void processEditorOperations();
-		});
+		}
+		if (command.type === 'region.paint' || command.type === 'region.islands.lasso') {
+			const targetRegionId = Number(command.clientTargetRegionId);
+			if (!Number.isInteger(targetRegionId)) return;
+			for (const id of ids) {
+				const polygon = state.topology.byId.get(id);
+				if (polygon && !polygon.isWater) polygon.regionId = targetRegionId;
+			}
+		}
+	}
+
+	function historyOperations() {
+		return state.clientHistory.flatMap((group) => group.operations.map((operation) => JSON.parse(JSON.stringify(operation))));
+	}
+
+	function rebuildPersistenceQueueFromHistory() {
+		state.operationQueue = historyOperations().map((payload) => ({ kind: 'edit', payload, sessionId: state.sessionId, localPreviewId: null }));
+	}
+
+	function recordClientHistory(command, coalesce) {
+		const key = command.historyGroup || `operation:${command.clientOperationId}`;
+		const last = state.clientHistory.at(-1);
+		if (last?.key === key) {
+			const previous = last.operations.at(-1);
+			if (coalesce && previous?.type === command.type) last.operations[last.operations.length - 1] = JSON.parse(JSON.stringify(command));
+			else last.operations.push(JSON.parse(JSON.stringify(command)));
+		} else {
+			state.clientHistory.push({ key, operations: [JSON.parse(JSON.stringify(command))] });
+		}
+		state.clientRedo = [];
+		state.canUndo = state.clientHistory.length > 0;
+		state.canRedo = false;
+		renderHistoryControls();
+	}
+
+	function enqueueEditorOperation(kind, payload, { coalesce = false, localPreviewId = null } = {}) {
+		if (!state.sessionId || kind !== 'edit') return Promise.resolve(null);
+		const sessionId = state.sessionId;
+		if (coalesce) {
+			const previous = state.operationQueue.at(-1);
+			if (previous?.kind === 'edit' && previous.sessionId === sessionId
+				&& previous.payload.type === payload.type && previous.payload.historyGroup === payload.historyGroup) {
+				state.operationQueue[state.operationQueue.length - 1] = { kind, payload, sessionId, localPreviewId };
+				clientOperationLog(payload, 'queue:coalesced', { queued: state.operationQueue.length });
+				return Promise.resolve({ ok: true, local: true });
+			}
+		}
+		state.operationQueue.push({ kind, payload, sessionId, localPreviewId });
+		clientOperationLog(payload, 'queue:local', { queued: state.operationQueue.length });
+		return Promise.resolve({ ok: true, local: true });
 	}
 
 	async function processEditorOperations() {
-		if (state.editPending) return;
-		const item = state.operationQueue.shift();
-		if (!item) {
-			notifyEditorIdle();
-			renderHistoryControls();
-			return;
-		}
-
-		state.editPending = true;
-		renderHistoryControls();
-		let result = null;
-		let succeeded = false;
-		try {
-			if (item.kind === 'edit') {
-				const requestStartedAt = performance.now();
-				result = await postJson('/api/editor/session/edit', {
-					sessionId: item.sessionId,
-					command: item.payload,
-					returnPreview: true,
-					omitProjectBytes: true
-				});
-				clientLog('PATCH_PIPELINE_LOGGING', 'request:received', {
-					type: item.payload.type,
-					durationMs: Math.round(performance.now() - requestStartedAt),
-					hasFullPreview: Boolean(result.previewBase64),
-					hasPatch: Boolean(result.previewPatchBase64 && result.previewPatch)
-				});
-				if (item.sessionId === state.sessionId) {
-					if (result.metadata) setSessionMetadata(result.metadata);
-					if (result.previewBase64) await setPreview(result.previewBase64, false);
-					else if (result.previewPatchBase64 && result.previewPatch)
-						await applyPreviewPatch(result.previewPatchBase64, result.previewPatch);
-					state.dirty = true;
-					setStatus(label('unsaved'));
-				}
-				succeeded = true;
-				settleOptimisticCommit(item.optimisticCommit, true);
-			} else {
-				result = await postJson('/api/editor/session/history', {
-					sessionId: item.sessionId,
-					action: item.payload
-				});
-				if (item.sessionId === state.sessionId) {
-					if (result.metadata) setSessionMetadata(result.metadata);
-					else {
-						state.canUndo = Boolean(result.canUndo);
-						state.canRedo = Boolean(result.canRedo);
-					}
-					if (result.previewBase64) await setPreview(result.previewBase64, false);
-					if (result.changed) {
-						clearOptimisticState();
-						resetTopology();
-						void loadTopology(item.sessionId);
-						state.dirty = true;
-						state.selectedText = null;
-						state.textDragPoint = null;
-						byId('deleteText').disabled = true;
-						byId('textValue').value = '';
-						setStatus(label('unsaved'));
-						renderOverlay();
-					}
-				}
-				succeeded = true;
-			}
-		} catch (error) {
-			clientLog('PATCH_PIPELINE_LOGGING', 'operation:error', {
-				type: item.payload?.type || item.kind,
-				error: String(error)
-			});
-			if (item.sessionId === state.sessionId) setStatus(label('genericError'));
-		} finally {
-			if (!succeeded && item.optimisticCommit) settleOptimisticCommit(item.optimisticCommit, false);
-			item.resolve?.(result);
-			state.editPending = false;
-			renderHistoryControls();
-			void processEditorOperations();
-		}
+		// Operations are authoritative in RendererDocument. The queue only exists so older
+		// editor code can keep its batching bookkeeping without any runtime server dependency.
+		state.operationQueue = [];
+		state.editPending = false;
+		notifyEditorIdle();
 	}
 
 	function sendEdit(command, coalesce = false, options = {}) {
-		const nextCommand =
-			state.historyGroup && !command.historyGroup
-				? { ...command, historyGroup: state.historyGroup }
-				: command;
-		return enqueueEditorOperation('edit', nextCommand, { coalesce, ...options });
+		const startedAt = performance.now();
+		const renderer = clientRenderer();
+		let nextCommand = state.historyGroup && !command.historyGroup
+			? { ...command, historyGroup: state.historyGroup }
+			: { ...command };
+		nextCommand.clientOperationId = ++state.localOperationCounter;
+		if (state.clientRenderReady && renderer?.isRenderModelReady?.()) nextCommand = renderer.prepareOperation(nextCommand);
+		if ((nextCommand.type === 'region.boundary.draw' || nextCommand.type === 'region.boundary.erase')
+			&& (!Array.isArray(nextCommand.clientBoundaryEdgeIds) || !nextCommand.clientBoundaryEdgeIds.length)) {
+			clientOperationLog(nextCommand, 'client:snap-failed', { pointCount: operationStrokePoints(nextCommand).length, durationMs: Math.round((performance.now() - startedAt) * 10) / 10 });
+			setStatus(label('genericError'));
+			return Promise.resolve(null);
+		}
+
+		const usesOptimisticCells = Boolean(options.optimisticCommit && (nextCommand.type === 'terrain.stroke' || nextCommand.type === 'terrain.brush'));
+		const previewOperation = usesOptimisticCells ? null : addLocalPreviewOperation(nextCommand);
+		applyPreparedOperationToTopology(nextCommand);
+		recordClientHistory(nextCommand, coalesce);
+		const queued = enqueueEditorOperation('edit', nextCommand, { coalesce, localPreviewId: previewOperation?.id || null });
+		state.dirty = true;
+		setStatus(label('unsaved'));
+
+		if (state.clientRenderReady && renderer?.isRenderModelReady?.()) {
+			if (clientRenderedOperation(nextCommand.type)) {
+				const rendered = renderer.recordOperation(nextCommand);
+				// applyPreparedOperationToTopology already patches terrain/region hit-testing in O(changed cells).
+				// Only a boundary split/merge changes topology structure enough to require rebuilding the index.
+				if (nextCommand.type === 'region.boundary.draw' || nextCommand.type === 'region.boundary.erase') syncTopologyFromClientRenderer();
+				clientOperationLog(nextCommand, 'client:applied', { durationMs: Math.round((performance.now() - startedAt) * 10) / 10, changedCenterCount: Array.isArray(nextCommand.clientCenterIds) ? nextCommand.clientCenterIds.length : 0 });
+				void rendered.then(() => {
+					if (previewOperation) removeLocalPreviewOperation(previewOperation.id);
+					if (options.optimisticCommit) settleOptimisticCommit(options.optimisticCommit, true);
+					clientOperationLog(nextCommand, 'render:complete', { durationMs: Math.round((performance.now() - startedAt) * 10) / 10 });
+				}).catch((error) => clientOperationLog(nextCommand, 'client:render-error', { error: String(error), durationMs: Math.round((performance.now() - startedAt) * 10) / 10 }));
+			} else if (options.optimisticCommit) {
+				settleOptimisticCommit(options.optimisticCommit, true);
+			}
+		} else {
+			clientOperationLog(nextCommand, 'client:applied', { durationMs: Math.round((performance.now() - startedAt) * 10) / 10 });
+		}
+		return queued;
 	}
 
-	function applyHistory(action) {
-		if (action !== 'undo' && action !== 'redo') return Promise.resolve(null);
-		return enqueueEditorOperation('history', action);
+	async function applyHistory(action) {
+		if ((action !== 'undo' && action !== 'redo') || !state.sessionId || state.historyPending) return null;
+		if (action === 'undo' && !state.clientHistory.length || action === 'redo' && !state.clientRedo.length) return null;
+		state.historyPending = true;
+		try {
+			if (action === 'undo') state.clientRedo.push(state.clientHistory.pop());
+			else state.clientHistory.push(state.clientRedo.pop());
+			rebuildPersistenceQueueFromHistory();
+			const operations = historyOperations();
+			const renderer = clientRenderer();
+			if (state.clientRenderReady && renderer?.isRenderModelReady?.()) {
+				// replayOperations mutates the main TS document synchronously and paints in Worker asynchronously.
+				const rendered = renderer.replayOperations(operations);
+				syncTopologyFromClientRenderer();
+				state.localPreviewOperations = operations
+					.filter((operation) => !clientRenderedOperation(operation.type))
+					.map((operation) => ({ id: ++state.localOperationCounter, command: operation, serverRevision: null }));
+				redrawOptimisticMap();
+				void rendered.catch((error) => clientLog('CLIENT_RENDERER_LOGGING', 'history:render-error', { error: String(error) }));
+			}
+			state.canUndo = state.clientHistory.length > 0;
+			state.canRedo = state.clientRedo.length > 0;
+			state.dirty = true;
+			setStatus(label('unsaved'));
+			renderHistoryControls();
+			return { ok: true, changed: true, local: true };
+		} finally {
+			state.historyPending = false;
+			renderHistoryControls();
+		}
 	}
 
 	function beginHistoryGesture() {
@@ -2156,6 +2614,12 @@
 		if (gesture.points.length >= MAX_TERRAIN_STROKE_POINTS) return;
 		gesture.points.push([point.x, point.y]);
 		gesture.lastPoint = point;
+		if (!topologyReady()) return;
+		const polygons = selectTopologyPolygons(point, gesture.radius);
+		polygons.forEach((polygon) => gesture.centerIds.add(polygon.index));
+		// Keep pointer-move O(selected cells): painting the overlay is immediate. The
+		// expensive map rebuild happens once, after the completed stroke, in Worker.
+		addOptimisticPolygons(polygons, gesture.mode, gesture.token);
 	}
 
 	function startTerrainGesture(point) {
@@ -2226,10 +2690,11 @@
 				type: 'terrain.stroke',
 				mode: gesture.mode,
 				radius: gesture.radius,
-				points: gesture.points
+				points: gesture.points,
+				clientCenterIds: [...gesture.centerIds]
 			},
 			false,
-			{ optimisticCommit }
+			{ optimisticCommit, immediate: true }
 		);
 	}
 
@@ -2319,14 +2784,17 @@
 		};
 		const command =
 			gesture.mode === 'erase'
-				? { type: 'relief.erase.stroke', radius: gesture.radius, points: gesture.points }
+				? { type: 'relief.erase.stroke', radius: gesture.radius, points: gesture.points, clientCenterIds: [...gesture.centerIds] }
 				: {
 						type: 'trees.stroke',
 						radius: gesture.radius,
 						points: gesture.points,
 						artPack: gesture.asset?.artPack,
 						treeType: gesture.asset?.group,
-						density: gesture.density
+						previewIconName: gesture.asset?.name,
+						clientImageBase64: gesture.asset?.imageBase64 || '',
+						density: gesture.density,
+						clientCenterIds: [...gesture.centerIds]
 					};
 		clientLog('GESTURE_BATCH_LOGGING', 'icons:flush', {
 			token: gesture.token,
@@ -2335,7 +2803,7 @@
 			optimisticCenterCount: gesture.centerIds.size,
 			drawDurationMs: Math.round(performance.now() - gesture.startedAt)
 		});
-		await sendEdit(command, false, { optimisticCommit });
+		await sendEdit(command, false, { optimisticCommit, immediate: true });
 	}
 
 	function cancelIconGesture() {
@@ -2378,7 +2846,7 @@
 			points,
 			radius: state.boundaryRadius,
 			color: state.regionColor
-		});
+		}, false, { immediate: true });
 	}
 
 	async function finishIslandLasso() {
@@ -2399,24 +2867,18 @@
 		state.pathPreviewPolygons = [];
 		state.pathPreviewEdges = [];
 		renderOverlay();
-		await sendEdit({ type: 'region.islands.lasso', points, color: state.regionColor });
+		await sendEdit({ type: 'region.islands.lasso', points, color: state.regionColor }, false, { immediate: true });
 	}
 
 	async function regionAt(point) {
 		if (state.provinceMode === 'pick') {
-			try {
-				const json = await postJson('/api/editor/session/region-color', {
-					sessionId: state.sessionId,
-					command: { x: point.x, y: point.y }
-				});
-				setRegionColor(json.color);
-				byId('regionStatus').textContent = label('selectedRegion', { id: json.regionId });
-			} catch {
-				setStatus(label('genericError'));
-			}
+			const picked = clientRenderer()?.regionAtProjectPoint?.(point.x, point.y);
+			if (!picked) { setStatus(label('genericError')); return; }
+			setRegionColor(picked.color);
+			byId('regionStatus').textContent = label('selectedRegion', { id: picked.regionId });
 			return;
 		}
-		await sendEdit({ type: 'region.paint', x: point.x, y: point.y, color: state.regionColor });
+		await sendEdit({ type: 'region.paint', x: point.x, y: point.y, color: state.regionColor }, false, { immediate: true });
 	}
 
 	async function finishLine() {
@@ -2439,29 +2901,22 @@
 			points,
 			radius: state.lineRadius,
 			width: state.lineWidth
-		});
+		}, false, { immediate: true });
 	}
 
 	async function pickText(point) {
-		try {
-			const json = await postJson('/api/editor/session/text-pick', {
-				sessionId: state.sessionId,
-				command: { x: point.x, y: point.y }
-			});
-			state.selectedText = json.text;
-			state.textDragPoint = null;
-			if (json.text) {
-				byId('textValue').value = json.text.text;
-				setTextTypeValue(json.text.textType);
-				byId('deleteText').disabled = false;
-				renderOverlay();
-				return;
-			}
-			byId('deleteText').disabled = true;
-			beginInlineText(point);
-		} catch {
-			setStatus(label('genericError'));
+		const text = clientRenderer()?.textAtProjectPoint?.(point.x, point.y) || null;
+		state.selectedText = text;
+		state.textDragPoint = null;
+		if (text) {
+			byId('textValue').value = text.text;
+			setTextTypeValue(text.textType);
+			byId('deleteText').disabled = false;
+			renderOverlay();
+			return;
 		}
+		byId('deleteText').disabled = true;
+		beginInlineText(point);
 	}
 
 	function beginInlineText(point) {
@@ -2490,14 +2945,19 @@
 		const y = Number(inlineText.dataset.y);
 		inlineText.hidden = true;
 		if (!value) return;
-		const json = await sendEdit({
+		await sendEdit({
 			type: 'text.add',
 			x,
 			y,
 			text: value,
 			textType: byId('textType').value || 'Other_mountains'
-		});
-		if (json?.text) state.selectedText = json.text;
+		}, false, { immediate: true });
+		state.selectedText = clientRenderer()?.textAtProjectPoint?.(x, y) || null;
+		if (state.selectedText) {
+			byId('textValue').value = state.selectedText.text;
+			setTextTypeValue(state.selectedText.textType);
+			byId('deleteText').disabled = false;
+		}
 	}
 
 	async function updateSelectedText(patch = {}) {
@@ -2517,7 +2977,13 @@
 
 	async function deleteSelectedText() {
 		if (!state.selectedText) return;
-		await sendEdit({ type: 'text.delete', index: state.selectedText.index });
+		await sendEdit({
+			type: 'text.delete',
+			index: state.selectedText.index,
+			previewX: state.selectedText.x,
+			previewY: state.selectedText.y,
+			previewText: state.selectedText.text
+		});
 		state.selectedText = null;
 		state.textDragPoint = null;
 		byId('deleteText').disabled = true;
@@ -2530,7 +2996,7 @@
 		state.iconsLoading = true;
 		byId('iconLibrary').textContent = label('opening');
 		try {
-			state.iconAssets = await postJson('/api/editor/assets/icons', { sessionId: state.sessionId });
+			state.iconAssets = await postJson('/editor/api/assets/icons', { sessionId: state.sessionId });
 			renderIconLibrary();
 		} catch {
 			byId('iconLibrary').textContent = label('genericError');
@@ -2591,7 +3057,7 @@
 
 	async function loadIconPreview(image, asset) {
 		try {
-			const response = await fetch('/api/editor/assets/icon-preview', {
+			const response = await fetch('/editor/api/assets/icon-preview', {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({
@@ -2602,8 +3068,19 @@
 				})
 			});
 			if (!response.ok) return;
-			const url = URL.createObjectURL(await response.blob());
-			image.onload = () => URL.revokeObjectURL(url);
+			const blob = await response.blob();
+			const bytes = new Uint8Array(await blob.arrayBuffer());
+			let binary = '';
+			for (let offset = 0; offset < bytes.length; offset += 0x8000) binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+			asset.imageBase64 = btoa(binary);
+			const url = URL.createObjectURL(blob);
+			image.onload = () => {
+				state.iconPreviewCache.set(
+					`${asset.type}:${state.iconAssets?.artPack || ''}:${asset.group}:${asset.name}`,
+					image
+				);
+				URL.revokeObjectURL(url);
+			};
 			image.src = url;
 		} catch {
 			// Missing preview leaves a neutral tile; placement data remains valid.
@@ -2619,6 +3096,7 @@
 		if (!state.selectedAsset) return Promise.resolve();
 		const asset = state.selectedAsset;
 		if (asset?.type === 'trees') {
+			const selected = topologyReady() ? selectTopologyPolygons(point, state.treeRadius / 2) : [];
 			return sendEdit(
 				{
 					type: state.iconMode === 'place' ? 'trees.center.set' : 'trees.center.clear',
@@ -2627,7 +3105,10 @@
 					radius: state.treeRadius / 2,
 					artPack: asset.artPack,
 					treeType: asset.group,
-					density: state.treeDensity / 10
+					previewIconName: asset.name,
+					clientImageBase64: asset.imageBase64 || '',
+					density: state.treeDensity / 10,
+					clientCenterIds: selected.map((polygon) => polygon.index)
 				},
 				true
 			);
@@ -2640,7 +3121,8 @@
 				iconKind: asset.type,
 				artPack: asset.artPack,
 				groupId: asset.group,
-				iconName: asset.name
+				iconName: asset.name,
+				clientImageBase64: asset.imageBase64 || ''
 			},
 			true
 		);
@@ -2682,6 +3164,7 @@
 	};
 
 	async function generateMap(size) {
+		const startedAt = performance.now();
 		const sessionId = state.sessionId;
 		if (!sessionId) return;
 		await whenEditorIdle();
@@ -2689,67 +3172,42 @@
 		const useCustomRegionCount = !state.generationBlank && byId('customRegionCount').checked;
 		const regionCountInput = byId('regionCount');
 		if (useCustomRegionCount && !regionCountInput.reportValidity()) return;
-		const workspaceRequestId = ++state.workspaceRequestId;
+		const runtime = clientProjectRuntime();
+		if (!runtime) { setStatus(label('genericError')); return; }
 		const regionCount = useCustomRegionCount ? Number(regionCountInput.value) : null;
+		const workspaceRequestId = ++state.workspaceRequestId;
+		clearClientRenderer();
+		syncClientRendererSession();
 		byId('generationDialog').close();
-		showLoading(label('generating'), label('phaseStarting'), 1);
-		let previewReady = Promise.resolve();
-		let loadingFinished = false;
-		const finishLoading = () => {
-			if (loadingFinished) return;
-			loadingFinished = true;
-			void previewReady.finally(() => {
-				if (workspaceRequestId === state.workspaceRequestId) hideLoading();
-			});
-		};
+		showLoading(label('generating'), label('phaseStarting'), 5);
 		try {
-			const response = await fetch('/api/editor/session/generate-stream', {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({
-					sessionId,
-					name: state.projectName,
-					size,
-					blank: state.generationBlank,
-					regionCount,
-					locale: state.locale || FALLBACK_LOCALE
-				})
+			const result = await runtime.create(size, state.generationBlank, state.projectName, { regionCount, locale: state.locale || FALLBACK_LOCALE });
+			if (workspaceRequestId !== state.workspaceRequestId) return;
+			setLoadingProgress(65);
+			state.historyGroup = null;
+			clearOperationQueue();
+			resetTopology();
+			clearOptimisticState();
+			state.clientHistory = [];
+			state.clientRedo = [];
+			state.hasFit = false;
+			await loadClientProject(result, { resetView: true });
+			if (workspaceRequestId !== state.workspaceRequestId) return;
+			publishProjectThumbnail(true);
+			state.dirty = true;
+			setStatus(label('unsaved'));
+			clientLog('GENERATION_LOGGING', 'project:generate:complete', {
+				durationMs: Math.round((performance.now() - startedAt) * 10) / 10, requestedRegionCount: regionCount,
+				generatedRegionCount: result.model?.metadata?.generatedRegionCount ?? null,
+				generatedMountainCount: result.model?.metadata?.generatedMountainCount ?? 0, generatedForestCount: result.model?.metadata?.generatedForestCount ?? 0,
+				generatedCityCount: result.model?.metadata?.generatedCityCount ?? 0, generatedRiverCount: result.model?.metadata?.generatedRiverCount ?? 0,
+				generatedRoadCount: result.model?.metadata?.generatedRoadCount ?? 0, generatedTextCount: result.model?.metadata?.generatedTextCount ?? 0
 			});
-			if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`);
-			await readSse(response.body, (event, data) => {
-				if (workspaceRequestId !== state.workspaceRequestId) return;
-				if (event === 'phase') {
-					const phase = JSON.parse(data);
-					byId('loadingText').textContent =
-						state.labels.phases[phase.key] || label('phaseStarting');
-					setLoadingProgress(PHASE_PROGRESS[phase.key] ?? phase.progress ?? 10);
-				}
-				if (event === 'result') {
-					const result = JSON.parse(data);
-					setSessionMetadata(result.metadata);
-					state.historyGroup = null;
-					clearOperationQueue();
-					resetTopology();
-					clearOptimisticState();
-					state.hasFit = false;
-					previewReady = setPreview(result.previewBase64, true, () => {
-						publishProjectThumbnail(true);
-						void loadTopology(state.sessionId);
-					});
-					state.dirty = true;
-					setStatus(label('unsaved'));
-				}
-				if (event === 'done') {
-					finishLoading();
-					return false;
-				}
-				if (event === 'error') throw new Error('generationFailed');
-				return true;
-			});
-		} catch {
+		} catch (error) {
+			clientLog('GENERATION_LOGGING', 'project:generate:error', { error: String(error), durationMs: Math.round((performance.now() - startedAt) * 10) / 10 });
 			if (workspaceRequestId === state.workspaceRequestId) setStatus(label('genericError'));
 		} finally {
-			finishLoading();
+			if (workspaceRequestId === state.workspaceRequestId) hideLoading();
 		}
 	}
 
@@ -3303,5 +3761,5 @@
 	});
 
 	applyTheme(readStoredTheme(), { persist: false });
-	void applyLocale(FALLBACK_LOCALE).finally(() => postParent('nortantis:ready'));
+	void Promise.all([applyLocale(FALLBACK_LOCALE), loadRuntimeConfig()]).finally(() => postParent('nortantis:ready'));
 })();

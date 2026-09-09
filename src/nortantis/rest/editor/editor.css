@@ -137,6 +137,18 @@ svg:not(.map-overlay) {
 	will-change: transform;
 	user-select: none;
 }
+.nortantis-client-renderer {
+	position: absolute;
+	inset: 0;
+	pointer-events: none;
+	z-index: 1;
+}
+.nortantis-client-renderer canvas {
+	display: block;
+	width: 100%;
+	height: 100%;
+}
+
 .map-image {
 	position: relative;
 	z-index: 0;
@@ -151,7 +163,7 @@ svg:not(.map-overlay) {
 .optimistic-map {
 	position: absolute;
 	inset: 0;
-	z-index: 1;
+	z-index: 2;
 	display: block;
 	width: 100%;
 	height: 100%;
@@ -160,7 +172,7 @@ svg:not(.map-overlay) {
 .map-overlay {
 	position: absolute;
 	inset: 0;
-	z-index: 2;
+	z-index: 3;
 	display: block;
 	width: 100%;
 	height: 100%;
@@ -190,7 +202,7 @@ svg:not(.map-overlay) {
 	filter: drop-shadow(0 0 3px #040101);
 }
 .map-overlay .brush-cell {
-	fill: rgba(216, 139, 53, 0.24);
+	fill: rgba(216, 139, 53, 0.06);
 	stroke: rgba(255, 233, 169, 0.82);
 	stroke-width: 1;
 	vector-effect: non-scaling-stroke;
@@ -1855,7 +1867,19 @@ input[type='range']::-moz-range-thumb {
 	filter: saturate(0.78);
 }
 
-:root[data-theme='light'] .map-image {
+:root[data-theme='light'] .nortantis-client-renderer {
+	position: absolute;
+	inset: 0;
+	pointer-events: none;
+	z-index: 1;
+}
+.nortantis-client-renderer canvas {
+	display: block;
+	width: 100%;
+	height: 100%;
+}
+
+.map-image {
 	border-color: rgba(139, 86, 36, 0.3);
 	box-shadow: 0 20px 54px rgba(105, 60, 29, 0.2);
 }

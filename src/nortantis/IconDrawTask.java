@@ -110,6 +110,27 @@ public class IconDrawTask implements Comparable<IconDrawTask>
 		return centerLoc.y;
 	}
 
+	public IntDimension getScaledSize()
+	{
+		return scaledSize;
+	}
+
+	public ImageAndMasks getScaledImageAndMasks()
+	{
+		colorAndScaleIcon();
+		return scaledImageAndMasks;
+	}
+
+	public String getFileName()
+	{
+		return fileName;
+	}
+
+	public double getResolutionScale()
+	{
+		return resolutionScale;
+	}
+
 	public RotatedRectangle createArea()
 	{
 		return new RotatedRectangle(new Rectangle(centerLoc.x - scaledSize.width / 2.0, centerLoc.y - scaledSize.height / 2.0, scaledSize.width, scaledSize.height));

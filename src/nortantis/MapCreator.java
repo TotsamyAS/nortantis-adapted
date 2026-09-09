@@ -309,6 +309,61 @@ public class MapCreator implements WarningLogger
 		return incrementalUpdateBounds(settings, mapParts, fullSizedMap, replaceBounds, effectsPadding, textDrawer, false);
 	}
 
+
+	/**
+	 * Applies editor state to the in-memory graph and icon model without rasterizing the map. This is the client-renderer counterpart to
+	 * {@link #incrementalUpdateForCentersAndEdges}: Java remains authoritative for graph smoothing/noisy-edge rebuilding while the browser
+	 * performs the actual pixels/compositing. The returned center ids include centers whose noisy geometry may have changed.
+	 */
+	public Set<Integer> synchronizeEditorGeometry(MapSettings settings, MapParts mapParts, Set<Integer> centersChangedIds, Set<Integer> edgesChangedIds)
+	{
+		Set<Center> centersChanged = new HashSet<>();
+		if (centersChangedIds != null)
+		{
+			for (Integer id : centersChangedIds)
+			{
+				if (id != null && id >= 0 && id < mapParts.graph.centers.size())
+				{
+					centersChanged.add(mapParts.graph.centers.get(id));
+				}
+			}
+		}
+		if (edgesChangedIds != null)
+		{
+			centersChanged.addAll(mapParts.graph.getCentersFromEdgeIds(edgesChangedIds));
+		}
+
+		applyRegionEdits(mapParts.graph, settings.edits);
+		migrateLegacyRiversIfNeeded(settings, mapParts.graph);
+		applyRiverEdits(mapParts.graph, settings.edits);
+		Set<Center> geometryChanged = applyCenterEdits(mapParts.graph, settings.edits, getCenterEditsForCenters(settings.edits, centersChanged),
+				settings.areRegionBoundariesVisible(), settings.resolution);
+
+		Set<Center> refresh = new HashSet<>(centersChanged);
+		refresh.addAll(geometryChanged);
+		// Noisy spline rebuilding can touch neighbors. Include them in the delta sent to the client so every changed piecewise polygon is
+		// represented by the exact same noisy-edge paths Java now holds.
+		Set<Center> neighbors = new HashSet<>();
+		for (Center center : refresh)
+		{
+			neighbors.addAll(center.neighbors);
+		}
+		refresh.addAll(neighbors);
+		if (!refresh.isEmpty())
+		{
+			mapParts.graph.updateCenterLookupTable(refresh);
+		}
+
+		if (mapParts.iconDrawer == null)
+		{
+			mapParts.iconDrawer = new IconDrawer(mapParts.graph, new Random(), settings);
+		}
+		Rectangle refreshBounds = WorldGraph.getBoundingBox(refresh);
+		mapParts.iconDrawer.addOrUpdateIconsFromEdits(settings.edits, refresh, refreshBounds, this);
+
+		return refresh.stream().map(center -> center.index).collect(Collectors.toSet());
+	}
+
 	private void addLowPriorityCentersToRedraw(Collection<Center> toAdd)
 	{
 		for (Center c : toAdd)

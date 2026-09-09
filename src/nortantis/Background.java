@@ -437,6 +437,36 @@ public class Background
 		return ImageHelper.getInstance().colorizeMulti(fractalBG, regionBackgroundColors, pixelColors, colorizeAlgorithm, where);
 	}
 
+	public Image getLandImage()
+	{
+		return land;
+	}
+
+	public Image getLandBeforeRegionColoringImage()
+	{
+		return landBeforeRegionColoring;
+	}
+
+	public Image getLandColoredBeforeAddingIconColorsImage()
+	{
+		return landColoredBeforeAddingIconColors;
+	}
+
+	public Image getRegionIndexesImage()
+	{
+		return regionIndexes;
+	}
+
+	public String getLandColorizeAlgorithmName()
+	{
+		return landColorizeAlgorithm == null ? "none" : landColorizeAlgorithm.name();
+	}
+
+	public String getOceanColorizeAlgorithmName()
+	{
+		return oceanColorizeAlgorithm == null ? "none" : oceanColorizeAlgorithm.name();
+	}
+
 	public Image createOceanSnippet(Rectangle boundsToCopyFrom)
 	{
 		return ocean.copySubImage(boundsToCopyFrom.toIntRectangle());
