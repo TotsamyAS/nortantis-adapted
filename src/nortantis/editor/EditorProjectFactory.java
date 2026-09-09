@@ -1,0 +1,142 @@
+package nortantis.editor;
+
+import nortantis.BorderPosition;
+import nortantis.platform.Font;
+import nortantis.swing.MapEdits;
+import nortantis.LandShape;
+import nortantis.MapCreator;
+import nortantis.MapSettings;
+import nortantis.NameLanguagePack;
+import nortantis.SettingsGenerator;
+import nortantis.WorldGraph;
+import nortantis.graph.voronoi.Center;
+
+/**
+ * Shared project initialization used by both the JVM REST compatibility layer and the TeaVM editor runtime.
+ * Keeping these choices in Java prevents the browser client from drifting into a second implementation of
+ * Nortantis generation rules.
+ */
+public final class EditorProjectFactory
+{
+	private EditorProjectFactory()
+	{
+	}
+
+	public static void applyDefaultProjectOptions(MapSettings settings, int size, boolean blank, Integer requestedRegionCount, String locale)
+	{
+		settings.nameLocale = NameLanguagePack.normalizeLocale(locale == null ? "ru" : locale);
+		if ("ru".equals(settings.nameLocale))
+		{
+			settings.titleFont = fontWithCyrillicFallback(settings.titleFont);
+			settings.regionFont = fontWithCyrillicFallback(settings.regionFont);
+			settings.mountainRangeFont = fontWithCyrillicFallback(settings.mountainRangeFont);
+			settings.otherMountainsFont = fontWithCyrillicFallback(settings.otherMountainsFont);
+			settings.citiesFont = fontWithCyrillicFallback(settings.citiesFont);
+			settings.riverFont = fontWithCyrillicFallback(settings.riverFont);
+		}
+		settings.generatedWidth = size;
+		settings.generatedHeight = size;
+		settings.worldSize = worldSizeForMapSize(size);
+		settings.regionCount = readRegionCount(requestedRegionCount, settings.worldSize, blank);
+		settings.resolution = MapSettings.defaultResolution;
+		if (blank)
+		{
+			settings.centerLandToWaterProbability = 0.0;
+			settings.edgeLandToWaterProbability = 0.0;
+			settings.landShape = LandShape.Scattered;
+			settings.cityProbability = 0.0;
+			settings.drawRegionBoundaries = false;
+			settings.drawRegionColors = false;
+			settings.drawText = false;
+			settings.drawBoldBackground = false;
+			settings.edits = new MapEdits();
+			WorldGraph graph = MapCreator.createGraph(settings, true);
+			settings.edits.initializeCenterEdits(graph.centers);
+			for (Center center : graph.centers)
+			{
+				settings.edits.centerEdits.put(center.index, new CenterEdit(center.index, true, false, null, null, null));
+			}
+		}
+	}
+
+	private static int readRegionCount(Integer requestedRegionCount, int worldSize, boolean blank)
+	{
+		if (blank || requestedRegionCount == null)
+		{
+			return SettingsGenerator.maxGeneratedRegionCount(worldSize);
+		}
+		int regionCount = requestedRegionCount;
+		if (regionCount < SettingsGenerator.minRegionCount || regionCount > SettingsGenerator.maxRegionCount)
+		{
+			throw new IllegalArgumentException("regionCount must be between " + SettingsGenerator.minRegionCount + " and " + SettingsGenerator.maxRegionCount);
+		}
+		return regionCount;
+	}
+
+	private static Font fontWithCyrillicFallback(Font font)
+	{
+		if (font == null || font.canDisplayUpTo("Карта земель Северин") < 0)
+		{
+			return font;
+		}
+		return Font.create("Serif", font.getStyle(), font.getSize());
+	}
+
+	public static int normalizeMapSize(int size)
+	{
+		if (size <= 1024)
+		{
+			return 1024;
+		}
+		if (size >= 4096)
+		{
+			return 4096;
+		}
+		return 2048;
+	}
+
+	private static int worldSizeForMapSize(int size)
+	{
+		if (size <= 1024)
+		{
+			return 4000;
+		}
+		if (size >= 4096)
+		{
+			return 12000;
+		}
+		return 8000;
+	}
+
+	public static void fitResolutionToExactSquareSize(MapSettings settings, int targetSize)
+	{
+		double low = 0.0;
+		double high = 2.0;
+		for (int iteration = 0; iteration < 80; iteration++)
+		{
+			double candidate = (low + high) / 2.0;
+			if (outputSizeAtResolution(settings, candidate) < targetSize)
+			{
+				low = candidate;
+			}
+			else
+			{
+				high = candidate;
+			}
+		}
+		settings.resolution = high;
+		if (outputSizeAtResolution(settings, settings.resolution) != targetSize)
+		{
+			throw new IllegalStateException("Unable to fit Nortantis map to " + targetSize + " pixels");
+		}
+	}
+
+	private static int outputSizeAtResolution(MapSettings settings, double resolution)
+	{
+		int mapSize = (int) (settings.generatedWidth * resolution);
+		int outsideBorder = settings.drawBorder && settings.borderPosition == BorderPosition.Outside_map
+				? (int) (settings.borderWidth * resolution) * 2
+				: 0;
+		return mapSize + outsideBorder;
+	}
+}

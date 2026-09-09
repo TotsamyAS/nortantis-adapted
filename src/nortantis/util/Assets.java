@@ -33,9 +33,14 @@ public class Assets
 	private static AssetInputStreamProvider assetInputStreamProvider;
 
 	@SuppressWarnings("unused")
-	public static void setAssetInputStreamProvider(AssetInputStreamProvider provider)
+	public static synchronized void setAssetInputStreamProvider(AssetInputStreamProvider provider)
 	{
 		assetInputStreamProvider = provider;
+		// The manifest is platform-owned too. Rebuild caches when a browser/Android provider is installed
+		// instead of keeping the classpath-only result produced during static initialization.
+		cachedEntries = null;
+		artPackPathCache = new ConcurrentHashMap<>();
+		initializeEntryCache();
 	}
 
 	private static final String assetsPath = "assets";
@@ -325,8 +330,26 @@ public class Assets
 
 		cachedEntries = new ArrayList<>();
 
-		// Try to read the manifest generated at build time (works in JAR and on Android).
-		try (InputStream manifestStream = Assets.class.getResourceAsStream("/assets/manifest.txt"))
+		// Try to read the manifest generated at build time. A platform provider takes precedence so
+		// TeaVM can fetch assets from the app origin without embedding the art pack into the Wasm.
+		InputStream manifestInput = null;
+		try
+		{
+			if (assetInputStreamProvider != null)
+			{
+				manifestInput = assetInputStreamProvider.open("assets/manifest.txt");
+			}
+			else
+			{
+				manifestInput = Assets.class.getResourceAsStream("/assets/manifest.txt");
+			}
+		}
+		catch (IOException e)
+		{
+			// Fall through to filesystem-based approach below.
+		}
+
+		try (InputStream manifestStream = manifestInput)
 		{
 			if (manifestStream != null)
 			{

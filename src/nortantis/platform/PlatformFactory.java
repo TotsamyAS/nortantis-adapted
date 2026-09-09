@@ -124,4 +124,23 @@ public abstract class PlatformFactory
 	{
 		return null; // not supported; caller uses CPU path for all icons
 	}
+	/**
+	 * Whether this backend has real parallel JVM threads. Browser TeaVM uses cooperative coroutines
+	 * inside one Web Worker, where a fixed executor provides no CPU parallelism and can deadlock
+	 * nested jobs.
+	 */
+	public boolean supportsParallelThreads()
+	{
+		return true;
+	}
+
+	/**
+	 * The legacy AWT renderer has a specialized direct icon-compositing path. Keep that decision as
+	 * a platform capability so TeaVM reachability does not depend on the java.awt implementation.
+	 */
+	public boolean prefersDirectIconPixelCompositing()
+	{
+		return false;
+	}
+
 }

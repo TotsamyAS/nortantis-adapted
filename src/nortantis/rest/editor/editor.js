@@ -46,6 +46,16 @@
 	};
 	const dictionaryCache = new Map();
 	let localeRequestId = 0;
+	const WASM_LOG_PREFIX = '[nortantis-teavm-client]';
+	const wasmRuntime = {
+		worker: null,
+		ready: null,
+		capabilities: null,
+		requests: new Map(),
+		requestCounter: 0,
+		sessionId: null,
+		synced: false
+	};
 
 	const state = {
 		labels: EMPTY_LABELS,
@@ -1001,6 +1011,121 @@
 		return `${prefix}-${unique}`;
 	}
 
+	function wasmLog(event, details = {}) {
+		console.debug(`${WASM_LOG_PREFIX} ${event}`, details);
+	}
+
+	function base64ToBytes(base64) {
+		const binary = atob(base64);
+		const bytes = new Uint8Array(binary.length);
+		for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+		return bytes;
+	}
+
+	function bytesToBase64(bytes) {
+		let result = '';
+		const chunkSize = 0x8000;
+		for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+			result += String.fromCharCode(...bytes.subarray(offset, Math.min(bytes.length, offset + chunkSize)));
+		}
+		return btoa(result);
+	}
+
+	function initWasmRuntime() {
+		if (wasmRuntime.ready) return wasmRuntime.ready;
+		wasmRuntime.ready = new Promise((resolve, reject) => {
+			const worker = new Worker('/editor/nortantis-wasm-worker.js');
+			wasmRuntime.worker = worker;
+			worker.onmessage = (event) => {
+				const message = event.data || {};
+				const pending = wasmRuntime.requests.get(message.id);
+				if (!pending) return;
+				wasmRuntime.requests.delete(message.id);
+				if (message.ok) pending.resolve(message.result);
+				else pending.reject(new Error(message.error || 'TeaVM Worker request failed'));
+			};
+			worker.onerror = (event) => {
+				wasmRuntime.synced = false;
+				const error = new Error(event.message || 'TeaVM Worker failed');
+				for (const pending of wasmRuntime.requests.values()) pending.reject(error);
+				wasmRuntime.requests.clear();
+				wasmLog('worker:error', { message: event.message });
+			};
+			const id = `wasm-${++wasmRuntime.requestCounter}`;
+			wasmRuntime.requests.set(id, {
+				resolve: (result) => {
+					wasmRuntime.capabilities = result?.capabilities || null;
+					wasmLog('runtime:ready', wasmRuntime.capabilities || {});
+					resolve(wasmRuntime.capabilities);
+				},
+				reject
+			});
+			worker.postMessage({ id, op: 'init' });
+		}).catch((error) => {
+			wasmRuntime.synced = false;
+			wasmLog('runtime:unavailable', { error: String(error) });
+			return null;
+		});
+		return wasmRuntime.ready;
+	}
+
+	async function wasmRequest(op, payload = {}, transfer = []) {
+		const capabilities = await initWasmRuntime();
+		if (!capabilities || !wasmRuntime.worker) return null;
+		return new Promise((resolve, reject) => {
+			const id = `wasm-${++wasmRuntime.requestCounter}`;
+			wasmRuntime.requests.set(id, { resolve, reject });
+			wasmRuntime.worker.postMessage({ id, op, payload }, transfer);
+		});
+	}
+
+	async function wasmOpenProject(projectId, projectBase64) {
+		try {
+			const bytes = base64ToBytes(projectBase64);
+			const projectBytes = bytes.byteLength;
+			const buffer = bytes.buffer;
+			const result = await wasmRequest('openProject', { projectBytes: buffer }, [buffer]);
+			if (state.sessionId !== projectId) {
+				wasmLog('project:open:stale', { projectId, activeSessionId: state.sessionId });
+				return false;
+			}
+			wasmRuntime.sessionId = projectId;
+			wasmRuntime.synced = Boolean(result?.handled);
+			wasmLog('project:open', { projectId, handled: result?.handled, projectBytes });
+			return wasmRuntime.synced;
+		} catch (error) {
+			wasmRuntime.synced = false;
+			wasmLog('project:open:fallback', { projectId, error: String(error) });
+			return false;
+		}
+	}
+
+	async function wasmCurrentProject(sessionId) {
+		if (!wasmRuntime.synced || wasmRuntime.sessionId !== sessionId) return null;
+		try {
+			const result = await wasmRequest('currentProject');
+			if (!result?.handled || !(result.projectBytes instanceof ArrayBuffer)) return null;
+			return bytesToBase64(new Uint8Array(result.projectBytes));
+		} catch (error) {
+			wasmRuntime.synced = false;
+			wasmLog('project:serialize:fallback', { sessionId, error: String(error) });
+			return null;
+		}
+	}
+
+	async function wasmTryOperation(op, payload, sessionId) {
+		try {
+			const encoded = new TextEncoder().encode(JSON.stringify(payload));
+			const commandBytes = encoded.buffer;
+			const result = await wasmRequest(op, { sessionId, commandBytes }, [commandBytes]);
+			wasmLog(`${op}:dispatch`, { sessionId, handled: result?.handled, fallback: result?.fallback });
+			return result;
+		} catch (error) {
+			wasmLog(`${op}:fallback`, { sessionId, error: String(error) });
+			return null;
+		}
+	}
+
 	async function postJson(url, body) {
 		const response = await fetch(url, {
 			method: 'POST',
@@ -1825,6 +1950,7 @@
 			});
 		};
 		try {
+			void wasmOpenProject(state.sessionId, data.projectBase64);
 			const response = await fetch('/api/editor/session/open-stream', {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
@@ -1870,6 +1996,11 @@
 		if (!sessionId) throw new Error('Missing editor session');
 		await whenEditorIdle();
 		if (state.sessionId !== sessionId) throw new Error('Editor session changed');
+		const localProject = await wasmCurrentProject(sessionId);
+		if (localProject) {
+			wasmLog('project:serialize:local', { sessionId, operationId: currentOperationId });
+			return localProject;
+		}
 		const json = await postJson('/api/editor/session/project', {
 			sessionId,
 			operationId: currentOperationId
@@ -2064,6 +2195,8 @@
 		let succeeded = false;
 		try {
 			if (item.kind === 'edit') {
+				const localResult = await wasmTryOperation('edit', item.payload, item.sessionId);
+				if (!localResult?.handled) wasmRuntime.synced = false;
 				const requestStartedAt = performance.now();
 				result = await postJson('/api/editor/session/edit', {
 					sessionId: item.sessionId,
@@ -2088,6 +2221,7 @@
 				succeeded = true;
 				settleOptimisticCommit(item.optimisticCommit, true);
 			} else {
+				wasmRuntime.synced = false;
 				result = await postJson('/api/editor/session/history', {
 					sessionId: item.sessionId,
 					action: item.payload
@@ -2703,6 +2837,18 @@
 			});
 		};
 		try {
+			const localResult = await wasmTryOperation(
+				'generate',
+				{
+					name: state.projectName,
+					size,
+					blank: state.generationBlank,
+					regionCount,
+					locale: state.locale || FALLBACK_LOCALE
+				},
+				sessionId
+			);
+			if (!localResult?.handled) wasmRuntime.synced = false;
 			const response = await fetch('/api/editor/session/generate-stream', {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
@@ -3303,5 +3449,6 @@
 	});
 
 	applyTheme(readStoredTheme(), { persist: false });
+	void initWasmRuntime();
 	void applyLocale(FALLBACK_LOCALE).finally(() => postParent('nortantis:ready'));
 })();

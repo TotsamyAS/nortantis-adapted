@@ -378,4 +378,10 @@ public class AwtFactory extends PlatformFactory
 		}
 	}
 
+	@Override
+	public boolean prefersDirectIconPixelCompositing()
+	{
+		return true;
+	}
+
 }

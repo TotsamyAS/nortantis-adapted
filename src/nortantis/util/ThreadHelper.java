@@ -15,8 +15,10 @@ public class ThreadHelper
 
 	private ThreadHelper()
 	{
-		threadCount = Runtime.getRuntime().availableProcessors();
-		cachedThreadPool = Executors.newCachedThreadPool();
+		nortantis.platform.PlatformFactory platform = nortantis.platform.PlatformFactory.getInstance();
+		boolean parallel = platform == null || platform.supportsParallelThreads();
+		threadCount = parallel ? Math.max(1, Runtime.getRuntime().availableProcessors()) : 1;
+		cachedThreadPool = parallel ? Executors.newCachedThreadPool() : null;
 	}
 
 	public static ThreadHelper getInstance()
@@ -53,6 +55,11 @@ public class ThreadHelper
 	 */
 	public void processInParallel(List<Runnable> jobs, boolean useFixedThreadPool)
 	{
+		if (threadCount == 1)
+		{
+			processSerial(jobs);
+			return;
+		}
 		List<Future<?>> futures = new ArrayList<Future<?>>();
 		ExecutorService threadPool;
 		if (useFixedThreadPool)
@@ -144,12 +151,30 @@ public class ThreadHelper
 
 	public <T> Future<T> submit(Callable<T> job)
 	{
+		if (threadCount == 1)
+		{
+			try
+			{
+				return CompletableFuture.completedFuture(job.call());
+			}
+			catch (Exception e)
+			{
+				CompletableFuture<T> failed = new CompletableFuture<>();
+				failed.completeExceptionally(e);
+				return failed;
+			}
+		}
 		return getCachedThreadPool().submit(job);
 	}
 
 	@SuppressWarnings("unused")
 	public Future<?> submit(Runnable job)
 	{
+		if (threadCount == 1)
+		{
+			job.run();
+			return CompletableFuture.completedFuture(null);
+		}
 		return getCachedThreadPool().submit(job);
 	}
 

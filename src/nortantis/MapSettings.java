@@ -266,6 +266,39 @@ public class MapSettings implements Serializable
 		}
 	}
 
+	/**
+	 * Loads a project from its canonical .nort JSON representation without touching the filesystem.
+	 * This is used by non-filesystem platforms such as the TeaVM/WebAssembly editor runtime.
+	 */
+	public static MapSettings fromJson(String json)
+	{
+		MapSettings settings = new MapSettings();
+		settings.parseFromJson(json);
+		return settings;
+	}
+
+	/**
+	 * Parses the canonical .nort JSON representation without running post-load migrations. This is
+	 * intentionally used by the TeaVM bootstrap runtime while browser-side asset/filesystem support is
+	 * incomplete. The original project bytes are retained by the Worker, so deferred migrations are
+	 * still performed by the JVM fallback rather than being accidentally marked as complete.
+	 */
+	public static MapSettings fromJsonWithoutPostLoadConversions(String json)
+	{
+		MapSettings settings = new MapSettings();
+		settings.parseFromJsonCore(json);
+		return settings;
+	}
+
+	/**
+	 * Serializes this project to the same JSON representation written by {@link #writeToFile(String)}.
+	 */
+	public String toJsonString()
+	{
+		version = currentVersion;
+		return toJson();
+	}
+
 	public static boolean isOldPropertiesFile(String filePath)
 	{
 		return FilenameUtils.getExtension(filePath).toLowerCase().equals("properties");
@@ -937,6 +970,19 @@ public class MapSettings implements Serializable
 		return value.name().replace("_", " ");
 	}
 
+	private static <E extends Enum<E>> E enumBySerializedName(E[] values, String serializedName)
+	{
+		String enumName = serializedName.replace(" ", "_");
+		for (E value : values)
+		{
+			if (value.name().equals(enumName))
+			{
+				return value;
+			}
+		}
+		throw new IllegalArgumentException("Unknown enum value: " + serializedName);
+	}
+
 	@SuppressWarnings("unchecked")
 	private JSONObject strokeToJson(Stroke stroke)
 	{
@@ -964,6 +1010,12 @@ public class MapSettings implements Serializable
 	}
 
 	private void parseFromJson(String fileContents)
+	{
+		parseFromJsonCore(fileContents);
+		runPostLoadConversions();
+	}
+
+	private void parseFromJsonCore(String fileContents)
 	{
 		JSONObject root = null;
 		try
@@ -1153,7 +1205,7 @@ public class MapSettings implements Serializable
 		colorizeLand = (boolean) root.get("colorizeLand");
 		if (root.containsKey("backgroundTextureSource"))
 		{
-			backgroundTextureSource = Enum.valueOf(TextureSource.class, ((String) root.get("backgroundTextureSource")));
+			backgroundTextureSource = enumBySerializedName(TextureSource.values(), (String) root.get("backgroundTextureSource"));
 		}
 		else
 		{
@@ -1257,7 +1309,7 @@ public class MapSettings implements Serializable
 
 		if (root.containsKey("borderPosition"))
 		{
-			borderPosition = Enum.valueOf(BorderPosition.class, ((String) root.get("borderPosition")).replace(" ", "_"));
+			borderPosition = enumBySerializedName(BorderPosition.values(), (String) root.get("borderPosition"));
 			;
 		}
 		else
@@ -1267,7 +1319,7 @@ public class MapSettings implements Serializable
 
 		if (root.containsKey("borderColorOption"))
 		{
-			borderColorOption = Enum.valueOf(BorderColorOption.class, ((String) root.get("borderColorOption")).replace(" ", "_"));
+			borderColorOption = enumBySerializedName(BorderColorOption.values(), (String) root.get("borderColorOption"));
 		}
 		else
 		{
@@ -1490,13 +1542,13 @@ public class MapSettings implements Serializable
 		if (root.containsKey("drawGridOverlay"))
 		{
 			drawGridOverlay = (boolean) root.get("drawGridOverlay");
-			gridOverlayShape = Enum.valueOf(GridOverlayShape.class, ((String) root.get("gridOverlayShape")).replace(" ", "_"));
+			gridOverlayShape = enumBySerializedName(GridOverlayShape.values(), (String) root.get("gridOverlayShape"));
 			gridOverlayColor = parseColor((String) root.get("gridOverlayColor"));
 			gridOverlayRowOrColCount = (int) (long) root.get("gridOverlayRowOrColCount");
 			gridOverlayXOffset = GridOverlayOffset.parse((String) root.get("gridOverlayXOffset"));
 			gridOverlayYOffset = GridOverlayOffset.parse((String) root.get("gridOverlayYOffset"));
 			gridOverlayLineWidth = (int) (long) root.get("gridOverlayLineWidth");
-			gridOverlayLayer = Enum.valueOf(GridOverlayLayer.class, ((String) root.get("gridOverlayLayer")).replace(" ", "_"));
+			gridOverlayLayer = enumBySerializedName(GridOverlayLayer.values(), (String) root.get("gridOverlayLayer"));
 			if (root.containsKey("drawVoronoiGridOverlayOnlyOnLand"))
 			{
 				drawVoronoiGridOverlayOnlyOnLand = (boolean) root.get("drawVoronoiGridOverlayOnlyOnLand");
@@ -1524,6 +1576,10 @@ public class MapSettings implements Serializable
 		edits.rivers = parseRivers(editsJson);
 		edits.hasInitializedRivers = editsJson.containsKey("hasInitializedRivers") && (boolean) editsJson.get("hasInitializedRivers");
 
+	}
+
+	private void runPostLoadConversions()
+	{
 		runConversionForShadingAlphaChange();
 		runConversionForAllowingMultipleCityTypesInOneMap();
 		runConversionToFixDunesGroupId();
@@ -1925,8 +1981,8 @@ public class MapSettings implements Serializable
 			String text = (String) jsonObj.get("text");
 			Point location = new Point((Double) jsonObj.get("locationX"), (Double) jsonObj.get("locationY"));
 			double angle = jsonObj.containsKey("angle") ? (Double) jsonObj.get("angle") : 0.0;
-			TextType type = Enum.valueOf(TextType.class, ((String) jsonObj.get("type")).replace(" ", "_"));
-			LineBreak lineBreak = jsonObj.containsKey("lineBreak") ? Enum.valueOf(LineBreak.class, ((String) jsonObj.get("lineBreak")).replace(" ", "_")) : LineBreak.Auto;
+			TextType type = enumBySerializedName(TextType.values(), (String) jsonObj.get("type"));
+			LineBreak lineBreak = jsonObj.containsKey("lineBreak") ? enumBySerializedName(LineBreak.values(), (String) jsonObj.get("lineBreak")) : LineBreak.Auto;
 			Color colorOverride = jsonObj.containsKey("colorOverride") ? parseColor((String) jsonObj.get("colorOverride")) : null;
 			Color boldBackgroundColorOverride = jsonObj.containsKey("boldBackgroundColorOverride") ? parseColor((String) jsonObj.get("boldBackgroundColorOverride")) : null;
 			double curvature = jsonObj.containsKey("curvature") ? (Double) jsonObj.get("curvature") : 0.0;
@@ -2267,7 +2323,7 @@ public class MapSettings implements Serializable
 			return null;
 		}
 
-		StrokeType type = Enum.valueOf(StrokeType.class, ((String) obj.get("type")).replace(" ", "_"));
+		StrokeType type = enumBySerializedName(StrokeType.values(), (String) obj.get("type"));
 		float width = (float) (double) obj.get("width");
 		return new Stroke(type, width);
 	}

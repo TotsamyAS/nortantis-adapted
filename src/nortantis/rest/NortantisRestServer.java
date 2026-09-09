@@ -21,6 +21,7 @@ import nortantis.TextDrawer;
 import nortantis.TextType;
 import nortantis.WorldGraph;
 import nortantis.editor.CenterEdit;
+import nortantis.editor.EditorProjectFactory;
 import nortantis.editor.CenterIcon;
 import nortantis.editor.CenterIconType;
 import nortantis.editor.CenterTrees;
@@ -152,6 +153,31 @@ public class NortantisRestServer
 		{
 			resource = "/nortantis/rest/editor/editor.js";
 			contentType = "text/javascript; charset=utf-8";
+		}
+		else if ("/editor/nortantis-wasm-worker.js".equals(path))
+		{
+			resource = "/nortantis/rest/editor/nortantis-wasm-worker.js";
+			contentType = "text/javascript; charset=utf-8";
+		}
+		else if ("/editor/wasm/nortantis-editor.wasm".equals(path))
+		{
+			resource = "/nortantis/rest/editor/wasm/nortantis-editor.wasm";
+			contentType = "application/wasm";
+		}
+		else if ("/editor/wasm/nortantis-editor.wasm-runtime.js".equals(path))
+		{
+			resource = "/nortantis/rest/editor/wasm/nortantis-editor.wasm-runtime.js";
+			contentType = "text/javascript; charset=utf-8";
+		}
+		else if ("/editor/wasm/nortantis-editor.wasm.map".equals(path))
+		{
+			resource = "/nortantis/rest/editor/wasm/nortantis-editor.wasm.map";
+			contentType = "application/json; charset=utf-8";
+		}
+		else if ("/editor/wasm/nortantis-editor.wasm.teadbg".equals(path))
+		{
+			resource = "/nortantis/rest/editor/wasm/nortantis-editor.wasm.teadbg";
+			contentType = "application/octet-stream";
 		}
 		else if ("/editor/loadscreen_small.png".equals(path))
 		{
@@ -582,136 +608,34 @@ public class NortantisRestServer
 	{
 		int size = readMapSize(input);
 		boolean blank = Boolean.TRUE.equals(input.get("blank"));
-		settings.nameLocale = NameLanguagePack.normalizeLocale(input.get("locale") instanceof String ? (String) input.get("locale") : "ru");
-		if ("ru".equals(settings.nameLocale))
-		{
-			settings.titleFont = fontWithCyrillicFallback(settings.titleFont);
-			settings.regionFont = fontWithCyrillicFallback(settings.regionFont);
-			settings.mountainRangeFont = fontWithCyrillicFallback(settings.mountainRangeFont);
-			settings.otherMountainsFont = fontWithCyrillicFallback(settings.otherMountainsFont);
-			settings.citiesFont = fontWithCyrillicFallback(settings.citiesFont);
-			settings.riverFont = fontWithCyrillicFallback(settings.riverFont);
-		}
-		settings.generatedWidth = size;
-		settings.generatedHeight = size;
-		settings.worldSize = worldSizeForMapSize(size);
-		settings.regionCount = readRegionCount(input, settings.worldSize, blank);
-		settings.resolution = MapSettings.defaultResolution;
-		if (blank)
-		{
-			settings.centerLandToWaterProbability = 0.0;
-			settings.edgeLandToWaterProbability = 0.0;
-			settings.landShape = LandShape.Scattered;
-			settings.cityProbability = 0.0;
-			settings.drawRegionBoundaries = false;
-			settings.drawRegionColors = false;
-			settings.drawText = false;
-			settings.drawBoldBackground = false;
-			settings.edits = new MapEdits();
-			WorldGraph graph = MapCreator.createGraph(settings, true);
-			settings.edits.initializeCenterEdits(graph.centers);
-			for (Center center : graph.centers)
-			{
-				settings.edits.centerEdits.put(center.index, new CenterEdit(center.index, true, false, null, null, null));
-			}
-		}
-	}
-
-	private static int readRegionCount(JSONObject input, int worldSize, boolean blank)
-	{
+		Integer regionCount = null;
 		Object value = input.get("regionCount");
-		if (blank || value == null)
+		if (value != null)
 		{
-			return SettingsGenerator.maxGeneratedRegionCount(worldSize);
+			if (!(value instanceof Number))
+			{
+				throw new IllegalArgumentException("regionCount must be a number");
+			}
+			double rawRegionCount = ((Number) value).doubleValue();
+			if (!Double.isFinite(rawRegionCount) || rawRegionCount != Math.rint(rawRegionCount))
+			{
+				throw new IllegalArgumentException("regionCount must be an integer");
+			}
+			regionCount = (int) rawRegionCount;
 		}
-		if (!(value instanceof Number))
-		{
-			throw new IllegalArgumentException("regionCount must be a number");
-		}
-		double rawRegionCount = ((Number) value).doubleValue();
-		if (!Double.isFinite(rawRegionCount) || rawRegionCount != Math.rint(rawRegionCount))
-		{
-			throw new IllegalArgumentException("regionCount must be an integer");
-		}
-		int regionCount = (int) rawRegionCount;
-		if (regionCount < SettingsGenerator.minRegionCount || regionCount > SettingsGenerator.maxRegionCount)
-		{
-			throw new IllegalArgumentException("regionCount must be between " + SettingsGenerator.minRegionCount + " and " + SettingsGenerator.maxRegionCount);
-		}
-		return regionCount;
-	}
-
-	private static Font fontWithCyrillicFallback(Font font)
-	{
-		if (font == null || font.canDisplayUpTo("Карта земель Северин") < 0)
-		{
-			return font;
-		}
-		return Font.create("Serif", font.getStyle(), font.getSize());
+		EditorProjectFactory.applyDefaultProjectOptions(settings, size, blank, regionCount,
+				input.get("locale") instanceof String ? (String) input.get("locale") : "ru");
 	}
 
 	private static int readMapSize(JSONObject input)
 	{
 		Object value = input.get("size");
-		if (!(value instanceof Number))
-		{
-			return 2048;
-		}
-		int size = ((Number) value).intValue();
-		if (size <= 1024)
-		{
-			return 1024;
-		}
-		if (size >= 4096)
-		{
-			return 4096;
-		}
-		return 2048;
-	}
-
-	private static int worldSizeForMapSize(int size)
-	{
-		if (size <= 1024)
-		{
-			return 4000;
-		}
-		if (size >= 4096)
-		{
-			return 12000;
-		}
-		return 8000;
+		return EditorProjectFactory.normalizeMapSize(value instanceof Number ? ((Number) value).intValue() : 2048);
 	}
 
 	private static void fitResolutionToExactSquareSize(MapSettings settings, int targetSize)
 	{
-		double low = 0.0;
-		double high = 2.0;
-		for (int iteration = 0; iteration < 80; iteration++)
-		{
-			double candidate = (low + high) / 2.0;
-			if (outputSizeAtResolution(settings, candidate) < targetSize)
-			{
-				low = candidate;
-			}
-			else
-			{
-				high = candidate;
-			}
-		}
-		settings.resolution = high;
-		if (outputSizeAtResolution(settings, settings.resolution) != targetSize)
-		{
-			throw new IllegalStateException("Unable to fit Nortantis map to " + targetSize + " pixels");
-		}
-	}
-
-	private static int outputSizeAtResolution(MapSettings settings, double resolution)
-	{
-		int mapSize = (int) (settings.generatedWidth * resolution);
-		int outsideBorder = settings.drawBorder && settings.borderPosition == BorderPosition.Outside_map
-				? (int) (settings.borderWidth * resolution) * 2
-				: 0;
-		return mapSize + outsideBorder;
+		EditorProjectFactory.fitResolutionToExactSquareSize(settings, targetSize);
 	}
 
 	private static void exportProject(HttpExchange exchange) throws IOException

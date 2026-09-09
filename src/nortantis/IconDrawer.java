@@ -5,7 +5,6 @@ import nortantis.geom.*;
 import nortantis.graph.voronoi.Center;
 import nortantis.graph.voronoi.Corner;
 import nortantis.platform.*;
-import nortantis.platform.awt.AwtFactory;
 import nortantis.swing.MapEdits;
 import nortantis.swing.translation.Translation;
 import nortantis.util.*;
@@ -1205,7 +1204,7 @@ public class IconDrawer
 
 		// Use different code paths for AWT vs Skia because transparent land doesn't work yet with Skia. (And there may also be performance
 		// disadvantages to having AWT go through the Skia code path, but I haven't checked that yet).
-		if (PlatformFactory.getInstance() instanceof AwtFactory)
+		if (PlatformFactory.getInstance().prefersDirectIconPixelCompositing())
 		{
 			drawIconWithBackgroundAndMasksDirect(mapOrSnippet, imageAndMasks, landBackground, landTexture, oceanTexture, type, xLeft, yTop, graphXLeft, graphYTop, mapOrSnippetSize, icon, contentMask,
 					shadingMask, hoistedLandTexturePixels, hoistedOceanTexturePixels, hoistedLandBackgroundPixels);
@@ -1638,7 +1637,7 @@ public class IconDrawer
 		// hoisted writer would force.
 		if (!isLowMemoryMode)
 		{
-			boolean useAwtDirect = PlatformFactory.getInstance() instanceof AwtFactory;
+			boolean useAwtDirect = PlatformFactory.getInstance().prefersDirectIconPixelCompositing();
 			try (PixelReader landTexturePixels = landTexture.createPixelReader();
 					PixelReader oceanTexturePixels = oceanWithWavesAndShading.createPixelReader();
 					PixelReader landBackgroundPixels = landBackground.createPixelReader())

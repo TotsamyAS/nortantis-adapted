@@ -3,6 +3,7 @@ plugins {
     application
     id("com.diffplug.spotless") version "6.23.3"
     eclipse
+    id("org.teavm") version "0.15.0"
 }
 
 repositories {
@@ -30,6 +31,90 @@ dependencies {
     testImplementation("org.junit.jupiter:junit-jupiter")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
     implementation("com.formdev:flatlaf:3.6.2")
+
+    // TeaVM-only browser interop annotations/API. Keep these out of the JVM runtime classpath.
+    add("teavm", "org.teavm:teavm-jso:0.15.0")
+    add("teavm", "org.teavm:teavm-jso-apis:0.15.0")
+}
+
+
+teavm {
+    all {
+        mainClass = "nortantis.teavm.NortantisWasmEntrypoint"
+    }
+    wasmGC {
+        targetFileName = "nortantis-editor.wasm"
+        relativePathInOutputDir = "wasm-gc"
+        copyRuntime = true
+        modularRuntime = false
+        sourceMap = true
+        debugInformation = true
+        obfuscated = false
+        minDirectBuffersSize = 64
+        sharedBuffer = false
+    }
+}
+
+val nortantisWasmOutputDir = layout.buildDirectory.dir("generated/teavm/wasm-gc")
+val nortantisWasmFile = nortantisWasmOutputDir.map { it.file("nortantis-editor.wasm") }
+
+tasks.named("generateWasmGC") {
+    doFirst {
+        println("[nortantis-teavm] TeaVM WebAssembly GC compilation starting")
+        println("[nortantis-teavm] mainClass=nortantis.teavm.NortantisWasmEntrypoint")
+        println("[nortantis-teavm] output=${nortantisWasmFile.get().asFile.absolutePath}")
+        println("[nortantis-teavm] sharedBuffer=false; minDirectBuffersSize=64 MiB")
+        println("[nortantis-teavm] reachableExports=probe,openProject,currentProject (Java parse validation + opaque byte round-trip; post-load migrations deferred)")
+        println("[nortantis-teavm] generation/render remain on JavaRESTSERVER fallback until browser platform dependencies are migrated")
+    }
+    doLast {
+        val wasm = nortantisWasmFile.get().asFile
+        println("[nortantis-teavm] generateWasmGC finished; exists=${wasm.isFile}; bytes=${if (wasm.isFile) wasm.length() else 0}")
+    }
+}
+
+tasks.named("copyWasmGCRuntime") {
+    doFirst {
+        println("[nortantis-teavm] copying TeaVM Wasm GC runtime next to module")
+    }
+}
+
+tasks.register("verifyNortantisWasm") {
+    group = "verification"
+    description = "Verify that TeaVM produced a real WebAssembly binary for the browser editor"
+    dependsOn("buildWasmGC")
+    doLast {
+        val wasm = nortantisWasmFile.get().asFile
+        check(wasm.isFile) { "TeaVM output is missing: ${wasm.absolutePath}" }
+        val header = wasm.inputStream().use { input -> ByteArray(4).also { bytes -> check(input.read(bytes) == 4) { "TeaVM output is too short" } } }
+        check(header.contentEquals(byteArrayOf(0x00, 0x61, 0x73, 0x6d))) {
+            "TeaVM output does not start with the WebAssembly magic 00 61 73 6d"
+        }
+        val runtime = File(wasm.parentFile, "nortantis-editor.wasm-runtime.js")
+        check(runtime.isFile) { "TeaVM Wasm GC runtime is missing: ${runtime.absolutePath}" }
+        println("[nortantis-teavm] verified wasm magic=00 61 73 6d")
+        println("[nortantis-teavm] wasmBytes=${wasm.length()}")
+        println("[nortantis-teavm] runtimeBytes=${runtime.length()}")
+    }
+}
+
+tasks.register("buildEditorWasm") {
+    group = "build"
+    description = "Build and verify the Nortantis TeaVM/WebAssembly GC editor runtime"
+    dependsOn("verifyNortantisWasm")
+    doLast {
+        println("[nortantis-teavm] browser editor Wasm build complete")
+    }
+}
+
+tasks.register<Sync>("syncNortantisWasmResources") {
+    group = "build"
+    description = "Copy TeaVM Wasm GC output into the runRest classpath"
+    dependsOn("buildWasmGC", "processResources")
+    from(nortantisWasmOutputDir) {
+        include("nortantis-editor.wasm*")
+    }
+    into(layout.buildDirectory.dir("resources/main/nortantis/rest/editor/wasm"))
 }
 
 application {
@@ -50,6 +135,7 @@ tasks.withType<JavaCompile> {
 }
 
 tasks.jar {
+    dependsOn("buildWasmGC")
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
     manifest {
         attributes("Main-Class" to "nortantis.swing.MainWindow")
@@ -61,6 +147,10 @@ tasks.jar {
         from("assets") {
             into("assets")
         }
+    }
+    from(nortantisWasmOutputDir) {
+        include("nortantis-editor.wasm*")
+        into("nortantis/rest/editor/wasm")
     }
     archiveFileName.set("Nortantis.jar")
 }
@@ -77,6 +167,7 @@ tasks.test {
 }
 
 tasks.register<JavaExec>("runRest") {
+    dependsOn("syncNortantisWasmResources")
     group = "application"
     description = "Run the Nortantis REST microservice"
     mainClass.set("nortantis.rest.NortantisRestServer")
