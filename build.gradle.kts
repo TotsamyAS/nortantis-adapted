@@ -64,8 +64,8 @@ tasks.named("generateWasmGC") {
         println("[nortantis-teavm] mainClass=nortantis.teavm.NortantisWasmEntrypoint")
         println("[nortantis-teavm] output=${nortantisWasmFile.get().asFile.absolutePath}")
         println("[nortantis-teavm] sharedBuffer=false; minDirectBuffersSize=64 MiB")
-        println("[nortantis-teavm] reachableExports=probe,openProject,currentProject (Java parse validation + opaque byte round-trip; post-load migrations deferred)")
-        println("[nortantis-teavm] generation/render remain on JavaRESTSERVER fallback until browser platform dependencies are migrated")
+        println("[nortantis-teavm] reachableExports=probe,openProject,installTopology,editTerrain,commitTerrainEdit,rollbackTerrainEdit,currentProject")
+        println("[nortantis-teavm] terrain.stroke mutates CenterEdit in TeaVM; JavaRESTSERVER is only the temporary incremental renderer for that operation; generation/other edits remain fallback")
     }
     doLast {
         val wasm = nortantisWasmFile.get().asFile

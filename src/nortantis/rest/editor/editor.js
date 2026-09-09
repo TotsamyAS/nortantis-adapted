@@ -54,7 +54,9 @@
 		requests: new Map(),
 		requestCounter: 0,
 		sessionId: null,
-		synced: false
+		synced: false,
+		openPromise: null,
+		topologyPromise: null
 	};
 
 	const state = {
@@ -119,7 +121,6 @@
 		topologySessionId: null,
 		topologyLoading: false,
 		terrainGesture: null,
-		terrainOptimisticCommits: new Map(),
 		iconGesture: null,
 		optimisticCells: new Map(),
 		optimisticTokenCounter: 0,
@@ -1031,6 +1032,104 @@
 		return btoa(result);
 	}
 
+	function encodeWasmTopologyRecords(polygons, magic, requireContiguous) {
+		const records = [...(polygons || [])].sort((left, right) => left.index - right.index);
+		if (!records.length) throw new Error('Nortantis topology is empty');
+		if (requireContiguous && records.some((polygon, index) => polygon.index !== index))
+			throw new Error('Nortantis topology indices must be contiguous for the Wasm runtime');
+		let byteLength = 8;
+		for (const polygon of records)
+			byteLength += 33 + polygon.points.length * 16 + polygon.neighbors.length * 4;
+		const buffer = new ArrayBuffer(byteLength);
+		const view = new DataView(buffer);
+		let offset = 0;
+		view.setUint32(offset, magic, true);
+		offset += 4;
+		view.setInt32(offset, records.length, true);
+		offset += 4;
+		for (const polygon of records) {
+			view.setInt32(offset, polygon.index, true);
+			offset += 4;
+			view.setFloat64(offset, polygon.center[0], true);
+			offset += 8;
+			view.setFloat64(offset, polygon.center[1], true);
+			offset += 8;
+			view.setUint8(offset, (polygon.isWater ? 1 : 0) | (polygon.isLake ? 2 : 0));
+			offset += 1;
+			view.setInt32(offset, polygon.regionId == null ? -2147483648 : polygon.regionId, true);
+			offset += 4;
+			view.setInt32(offset, polygon.points.length, true);
+			offset += 4;
+			view.setInt32(offset, polygon.neighbors.length, true);
+			offset += 4;
+			for (const [x, y] of polygon.points) {
+				view.setFloat64(offset, x, true);
+				offset += 8;
+				view.setFloat64(offset, y, true);
+				offset += 8;
+			}
+			for (const neighbor of polygon.neighbors) {
+				view.setInt32(offset, neighbor, true);
+				offset += 4;
+			}
+		}
+		return buffer;
+	}
+
+	function encodeWasmTopology(topology) {
+		return encodeWasmTopologyRecords(topology?.polygons, 0x3150544e, true);
+	}
+
+
+	function encodeTerrainCommand(command) {
+		const points = Array.isArray(command?.points) ? command.points : [];
+		const buffer = new ArrayBuffer(17 + points.length * 16);
+		const view = new DataView(buffer);
+		let offset = 0;
+		view.setUint32(offset, 0x3143544e, true);
+		offset += 4;
+		view.setUint8(offset, command.mode === 'land' ? 0 : 1);
+		offset += 1;
+		view.setFloat64(offset, Number(command.radius), true);
+		offset += 8;
+		view.setInt32(offset, points.length, true);
+		offset += 4;
+		for (const point of points) {
+			view.setFloat64(offset, Number(point?.[0]), true);
+			offset += 8;
+			view.setFloat64(offset, Number(point?.[1]), true);
+			offset += 8;
+		}
+		return buffer;
+	}
+
+	function applyTerrainDeltaToTopology(deltaBytes) {
+		if (!(deltaBytes instanceof ArrayBuffer) || !state.topology) return 0;
+		const view = new DataView(deltaBytes);
+		if (view.byteLength < 8 || view.getUint32(0, true) !== 0x3144544e)
+			throw new Error('Invalid Nortantis terrain delta');
+		const count = view.getInt32(4, true);
+		if (count < 0 || view.byteLength !== 8 + count * 9)
+			throw new Error('Invalid Nortantis terrain delta length');
+		let offset = 8;
+		let applied = 0;
+		for (let index = 0; index < count; index += 1) {
+			const centerId = view.getInt32(offset, true);
+			offset += 4;
+			const flags = view.getUint8(offset);
+			offset += 1;
+			const region = view.getInt32(offset, true);
+			offset += 4;
+			const polygon = state.topology.byId.get(centerId);
+			if (!polygon) continue;
+			polygon.isWater = Boolean(flags & 1);
+			polygon.isLake = Boolean(flags & 2);
+			polygon.regionId = region === -2147483648 ? null : region;
+			applied += 1;
+		}
+		return applied;
+	}
+
 	function initWasmRuntime() {
 		if (wasmRuntime.ready) return wasmRuntime.ready;
 		wasmRuntime.ready = new Promise((resolve, reject) => {
@@ -1080,6 +1179,7 @@
 	}
 
 	async function wasmOpenProject(projectId, projectBase64) {
+		wasmRuntime.topologyPromise = null;
 		try {
 			const bytes = base64ToBytes(projectBase64);
 			const projectBytes = bytes.byteLength;
@@ -1100,6 +1200,23 @@
 		}
 	}
 
+	async function wasmInstallTopology(sessionId, topology) {
+		try {
+			if (wasmRuntime.openPromise) await wasmRuntime.openPromise;
+			if (!wasmRuntime.synced || wasmRuntime.sessionId !== sessionId || state.sessionId !== sessionId)
+				return false;
+			const topologyBytes = encodeWasmTopology(topology);
+			const byteLength = topologyBytes.byteLength;
+			const result = await wasmRequest('installTopology', { topologyBytes }, [topologyBytes]);
+			wasmLog('topology:install', { sessionId, handled: result?.handled, topologyBytes: byteLength });
+			return Boolean(result?.handled);
+		} catch (error) {
+			wasmRuntime.synced = false;
+			wasmLog('topology:install:fallback', { sessionId, error: String(error) });
+			return false;
+		}
+	}
+
 	async function wasmCurrentProject(sessionId) {
 		if (!wasmRuntime.synced || wasmRuntime.sessionId !== sessionId) return null;
 		try {
@@ -1115,15 +1232,54 @@
 
 	async function wasmTryOperation(op, payload, sessionId) {
 		try {
-			const encoded = new TextEncoder().encode(JSON.stringify(payload));
-			const commandBytes = encoded.buffer;
-			const result = await wasmRequest(op, { sessionId, commandBytes }, [commandBytes]);
-			wasmLog(`${op}:dispatch`, { sessionId, handled: result?.handled, fallback: result?.fallback });
+			if (!wasmRuntime.synced || wasmRuntime.sessionId !== sessionId)
+				return { handled: false, fallback: 'wasm-project-not-synced' };
+			let workerOp = op;
+			let commandBytes;
+			if (op === 'edit' && payload?.type === 'terrain.stroke') {
+				if (!wasmRuntime.capabilities?.terrainStroke)
+					return { handled: false, fallback: 'terrain-wasm-capability-disabled' };
+				if (wasmRuntime.topologyPromise) await wasmRuntime.topologyPromise;
+				if (!wasmRuntime.synced || wasmRuntime.sessionId !== sessionId)
+					return { handled: false, fallback: 'terrain-topology-install-failed' };
+				workerOp = 'editTerrain';
+				commandBytes = encodeTerrainCommand(payload);
+			} else {
+				const encoded = new TextEncoder().encode(JSON.stringify(payload));
+				commandBytes = encoded.buffer;
+			}
+			const result = await wasmRequest(workerOp, { sessionId, commandBytes }, [commandBytes]);
+			wasmLog(`${op}:dispatch`, { sessionId, workerOp, handled: result?.handled, fallback: result?.fallback });
 			return result;
 		} catch (error) {
 			wasmLog(`${op}:fallback`, { sessionId, error: String(error) });
 			return null;
 		}
+	}
+
+	async function wasmFinishTerrainTransaction(commit) {
+		try {
+			await wasmRequest(commit ? 'commitTerrain' : 'rollbackTerrain');
+		} catch (error) {
+			wasmRuntime.synced = false;
+			wasmLog(commit ? 'terrain:commit:error' : 'terrain:rollback:error', { error: String(error) });
+		}
+	}
+
+	async function postTerrainDelta(sessionId, historyGroup, deltaBytes) {
+		const headers = {
+			'Content-Type': 'application/octet-stream',
+			'X-Nortantis-Session-Id': sessionId
+		};
+		if (historyGroup) headers['X-Nortantis-History-Group'] = historyGroup;
+		const response = await fetch('/api/editor/session/terrain-delta', {
+			method: 'POST',
+			headers,
+			body: deltaBytes
+		});
+		const json = await response.json().catch(() => null);
+		if (!response.ok || !json?.ok) throw new Error(json?.error || `HTTP ${response.status}`);
+		return json;
 	}
 
 	async function postJson(url, body) {
@@ -1383,49 +1539,57 @@
 		return [x / points.length, y / points.length];
 	}
 
+	function normalizeTopologyPolygon(raw) {
+		if (
+			!Number.isInteger(Number(raw?.index)) ||
+			!Array.isArray(raw?.points) ||
+			raw.points.length < 3
+		)
+			return null;
+		const points = raw.points
+			.map((point) => [Number(point?.[0]), Number(point?.[1])])
+			.filter((point) => Number.isFinite(point[0]) && Number.isFinite(point[1]));
+		if (points.length < 3) return null;
+		const center =
+			Array.isArray(raw.center) &&
+			Number.isFinite(Number(raw.center[0])) &&
+			Number.isFinite(Number(raw.center[1]))
+				? [Number(raw.center[0]), Number(raw.center[1])]
+				: polygonCentroid(points);
+		let minX = center[0];
+		let minY = center[1];
+		let maxX = center[0];
+		let maxY = center[1];
+		for (const point of points) {
+			minX = Math.min(minX, point[0]);
+			minY = Math.min(minY, point[1]);
+			maxX = Math.max(maxX, point[0]);
+			maxY = Math.max(maxY, point[1]);
+		}
+		return {
+			index: Number(raw.index),
+			points,
+			center,
+			minX,
+			minY,
+			maxX,
+			maxY,
+			isWater: Boolean(raw.isWater),
+			isLake: Boolean(raw.isLake),
+			regionId: raw.regionId == null ? null : Number(raw.regionId),
+			neighbors: Array.isArray(raw.neighbors)
+				? raw.neighbors.map(Number).filter(Number.isInteger)
+				: []
+		};
+	}
+
 	function buildTopology(polygons) {
 		const startedAt = performance.now();
 		const normalized = [];
 		const byId = new Map();
 		for (const raw of polygons) {
-			if (
-				!Number.isInteger(Number(raw?.index)) ||
-				!Array.isArray(raw?.points) ||
-				raw.points.length < 3
-			)
-				continue;
-			const points = raw.points
-				.map((point) => [Number(point?.[0]), Number(point?.[1])])
-				.filter((point) => Number.isFinite(point[0]) && Number.isFinite(point[1]));
-			if (points.length < 3) continue;
-			const center =
-				Array.isArray(raw.center) &&
-				Number.isFinite(Number(raw.center[0])) &&
-				Number.isFinite(Number(raw.center[1]))
-					? [Number(raw.center[0]), Number(raw.center[1])]
-					: polygonCentroid(points);
-			let minX = center[0];
-			let minY = center[1];
-			let maxX = center[0];
-			let maxY = center[1];
-			for (const point of points) {
-				minX = Math.min(minX, point[0]);
-				minY = Math.min(minY, point[1]);
-				maxX = Math.max(maxX, point[0]);
-				maxY = Math.max(maxY, point[1]);
-			}
-			const polygon = {
-				index: Number(raw.index),
-				points,
-				center,
-				minX,
-				minY,
-				maxX,
-				maxY,
-				isWater: Boolean(raw.isWater),
-				isLake: Boolean(raw.isLake),
-				regionId: raw.regionId == null ? null : Number(raw.regionId)
-			};
+			const polygon = normalizeTopologyPolygon(raw);
+			if (!polygon) continue;
 			normalized.push(polygon);
 			byId.set(polygon.index, polygon);
 		}
@@ -1471,6 +1635,7 @@
 			if (json.metadata) setSessionMetadata(json.metadata);
 			state.topology = buildTopology(Array.isArray(json.polygons) ? json.polygons : []);
 			state.topologySessionId = sessionId;
+			wasmRuntime.topologyPromise = wasmInstallTopology(sessionId, state.topology);
 			clientLog('TOPOLOGY_LOGGING', 'request:success', {
 				durationMs: Math.round(performance.now() - startedAt),
 				polygonCount: state.topology.polygons.length
@@ -1552,7 +1717,6 @@
 	}
 
 	function optimisticFill(mode) {
-		if (mode === 'water') return 'rgba(42, 104, 148, 0.68)';
 		if (mode === 'trees') return 'rgba(55, 126, 69, 0.58)';
 		if (mode === 'erase') return 'rgba(166, 73, 60, 0.46)';
 		return 'rgba(181, 132, 70, 0.62)';
@@ -1584,7 +1748,6 @@
 
 	function clearOptimisticState() {
 		state.optimisticCells.clear();
-		state.terrainOptimisticCommits.clear();
 		state.terrainGesture = null;
 		state.iconGesture = null;
 		optimisticContext()?.clearRect(0, 0, optimisticMap.width, optimisticMap.height);
@@ -1611,18 +1774,10 @@
 
 	function settleOptimisticCommit(commit, succeeded) {
 		if (!commit) return;
-		state.terrainOptimisticCommits.delete(commit.token);
 		let cleared = 0;
 		for (const [centerId, optimistic] of [...state.optimisticCells]) {
 			if (optimistic?.token !== commit.token) continue;
 			state.optimisticCells.delete(centerId);
-			if (succeeded && commit.kind === 'terrain') {
-				const polygon = state.topology?.byId.get(centerId);
-				if (polygon) {
-					polygon.isWater = commit.mode === 'water';
-					polygon.isLake = false;
-				}
-			}
 			cleared += 1;
 		}
 		redrawOptimisticMap();
@@ -1630,27 +1785,6 @@
 			token: commit.token,
 			cleared,
 			pending: state.optimisticCells.size
-		});
-	}
-
-	function addServerTerrainPreviewToOptimisticFill(request, polygons) {
-		if (
-			request.type !== 'terrain.brush' ||
-			!request.terrainToken ||
-			!Array.isArray(polygons) ||
-			!polygons.length
-		)
-			return;
-		const commit = state.terrainOptimisticCommits.get(request.terrainToken);
-		if (!commit) return;
-		for (const polygon of polygons) {
-			if (Number.isInteger(polygon?.index)) commit.centerIds.add(polygon.index);
-		}
-		addOptimisticPolygons(polygons, commit.mode, commit.token);
-		clientLog('OPTIMISTIC_RENDER_LOGGING', 'terrain:server-preview-applied', {
-			token: commit.token,
-			polygonCount: polygons.length,
-			totalCenterCount: commit.centerIds.size
 		});
 	}
 
@@ -1796,8 +1930,11 @@
 			renderOverlay();
 			return;
 		}
-		// Terrain preview must use the canonical server-side center selection.
-		// The local topology lookup is intentionally retained only for icon brushes.
+
+		// Preserve the pre-TeaVM brush ghost exactly: terrain uses the canonical JVM
+		// selection (including noisy-edge outlines), while icon brushes can use the
+		// already-loaded client topology. The removed behaviour is only the filled
+		// optimistic land/water paint shown after pointer-down.
 		if (state.activeTool !== 'terrain' && topologyReady()) {
 			if (state.drawing && state.activeTool === 'icons') {
 				state.brushPolygons = [];
@@ -1819,9 +1956,8 @@
 		window.clearTimeout(brushSelectionTimer);
 		const version = ++brushSelectionVersion;
 		const type = state.activeTool === 'icons' ? 'trees.brush' : 'terrain.brush';
-		const terrainToken = type === 'terrain.brush' ? state.terrainGesture?.token || null : null;
 		brushSelectionTimer = window.setTimeout(
-			() => requestBrushSelection({ point, radius: brush.radius, type, version, terrainToken }),
+			() => requestBrushSelection({ point, radius: brush.radius, type, version }),
 			45
 		);
 	}
@@ -1844,7 +1980,6 @@
 					}
 				});
 				const polygons = Array.isArray(json.polygons) ? json.polygons : [];
-				addServerTerrainPreviewToOptimisticFill(request, polygons);
 				if (request.version !== brushSelectionVersion) return;
 				state.brushPolygons = polygons;
 				state.brushEdges = Array.isArray(json.edges) ? json.edges : [];
@@ -1950,7 +2085,7 @@
 			});
 		};
 		try {
-			void wasmOpenProject(state.sessionId, data.projectBase64);
+			wasmRuntime.openPromise = wasmOpenProject(state.sessionId, data.projectBase64);
 			const response = await fetch('/api/editor/session/open-stream', {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
@@ -2193,20 +2328,39 @@
 		renderHistoryControls();
 		let result = null;
 		let succeeded = false;
+		let localTerrainPending = false;
 		try {
 			if (item.kind === 'edit') {
 				const localResult = await wasmTryOperation('edit', item.payload, item.sessionId);
-				if (!localResult?.handled) wasmRuntime.synced = false;
 				const requestStartedAt = performance.now();
-				result = await postJson('/api/editor/session/edit', {
-					sessionId: item.sessionId,
-					command: item.payload,
-					returnPreview: true,
-					omitProjectBytes: true
-				});
+				if (localResult?.handled && localResult.deltaBytes instanceof ArrayBuffer) {
+					localTerrainPending = true;
+					result = await postTerrainDelta(
+						item.sessionId,
+						item.payload.historyGroup,
+						localResult.deltaBytes
+					);
+					const topologyUpdates = applyTerrainDeltaToTopology(localResult.deltaBytes);
+					await wasmFinishTerrainTransaction(true);
+					localTerrainPending = false;
+					wasmLog('terrain:local-committed', {
+						sessionId: item.sessionId,
+						deltaBytes: localResult.deltaBytes.byteLength,
+						topologyUpdates
+					});
+				} else {
+					wasmRuntime.synced = false;
+					result = await postJson('/api/editor/session/edit', {
+						sessionId: item.sessionId,
+						command: item.payload,
+						returnPreview: true,
+						omitProjectBytes: true
+					});
+				}
 				clientLog('PATCH_PIPELINE_LOGGING', 'request:received', {
 					type: item.payload.type,
 					durationMs: Math.round(performance.now() - requestStartedAt),
+					localEdit: Boolean(localResult?.handled),
 					hasFullPreview: Boolean(result.previewBase64),
 					hasPatch: Boolean(result.previewPatchBase64 && result.previewPatch)
 				});
@@ -2249,6 +2403,10 @@
 				succeeded = true;
 			}
 		} catch (error) {
+			if (localTerrainPending) {
+				await wasmFinishTerrainTransaction(false);
+				wasmRuntime.synced = false;
+			}
 			clientLog('PATCH_PIPELINE_LOGGING', 'operation:error', {
 				type: item.payload?.type || item.kind,
 				error: String(error)
@@ -2294,23 +2452,14 @@
 
 	function startTerrainGesture(point) {
 		const token = nextOptimisticToken();
-		const optimisticCommit = {
-			kind: 'terrain',
-			token,
-			mode: state.terrainMode,
-			centerIds: new Set()
-		};
 		const gesture = {
 			token,
 			mode: state.terrainMode,
 			radius: state.terrainRadius / 2,
 			points: [],
-			centerIds: optimisticCommit.centerIds,
-			optimisticCommit,
 			lastPoint: null,
 			startedAt: performance.now()
 		};
-		state.terrainOptimisticCommits.set(token, optimisticCommit);
 		state.terrainGesture = gesture;
 		addTerrainGestureSample(gesture, point);
 		clientLog('GESTURE_BATCH_LOGGING', 'terrain:start', {
@@ -2348,30 +2497,23 @@
 		const gesture = state.terrainGesture;
 		state.terrainGesture = null;
 		if (!gesture?.points.length) return;
-		const optimisticCommit = gesture.optimisticCommit;
 		clientLog('GESTURE_BATCH_LOGGING', 'terrain:flush', {
 			token: gesture.token,
 			pointCount: gesture.points.length,
-			optimisticCenterCount: gesture.centerIds.size,
 			drawDurationMs: Math.round(performance.now() - gesture.startedAt)
 		});
-		await sendEdit(
-			{
-				type: 'terrain.stroke',
-				mode: gesture.mode,
-				radius: gesture.radius,
-				points: gesture.points
-			},
-			false,
-			{ optimisticCommit }
-		);
+		await sendEdit({
+			type: 'terrain.stroke',
+			mode: gesture.mode,
+			radius: gesture.radius,
+			points: gesture.points
+		});
 	}
 
 	function cancelTerrainGesture() {
 		const gesture = state.terrainGesture;
 		state.terrainGesture = null;
 		if (!gesture) return;
-		settleOptimisticCommit(gesture.optimisticCommit, false);
 		clientLog('GESTURE_BATCH_LOGGING', 'terrain:cancel', {
 			token: gesture.token,
 			pointCount: gesture.points.length

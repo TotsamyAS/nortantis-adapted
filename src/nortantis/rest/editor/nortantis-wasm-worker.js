@@ -6,6 +6,8 @@ const WASM_URL = '/editor/wasm/nortantis-editor.wasm';
 
 let runtimePromise;
 let capabilities = null;
+let topologyReady = false;
+let projectDirty = false;
 
 function log(event, details = {}) {
 	console.debug(`${LOG_PREFIX} ${event}`, details);
@@ -56,19 +58,45 @@ async function handle(op, payload) {
 	if (op === 'openProject') {
 		const bytes = new Uint8Array(payload.projectBytes);
 		teavm.exports.openProject(bytes);
+		topologyReady = false;
+		projectDirty = false;
 		return { handled: true, projectBytes: bytes.byteLength };
 	}
+	if (op === 'installTopology') {
+		const bytes = new Uint8Array(payload.topologyBytes);
+		teavm.exports.installTopology(bytes);
+		topologyReady = true;
+		return { handled: true, topologyBytes: bytes.byteLength };
+	}
 	if (op === 'currentProject') {
+		if (projectDirty) {
+			return { handled: false, fallback: 'server-project-after-local-edit' };
+		}
 		const buffer = transferableCopy(teavm.exports.currentProject());
 		return { handled: true, projectBytes: buffer };
 	}
-	if (op === 'edit') {
-		// Transport is already Worker-local. Image/Painter migration will turn this capability on;
-		// until then editor.js explicitly falls through to JavaRESTSERVER.
-		if (!capabilities?.edit || !capabilities?.render) {
-			return { handled: false, fallback: 'browser-image-backend-not-ready' };
+	if (op === 'editTerrain') {
+		if (!capabilities?.terrainStroke) {
+			return { handled: false, fallback: 'terrain-wasm-export-unavailable' };
 		}
-		return { handled: false, fallback: 'edit-export-not-wired' };
+		if (!topologyReady) {
+			return { handled: false, fallback: 'terrain-topology-not-ready' };
+		}
+		const bytes = new Uint8Array(payload.commandBytes);
+		const deltaBytes = transferableCopy(teavm.exports.editTerrain(bytes));
+		projectDirty = true;
+		return { handled: true, deltaBytes };
+	}
+	if (op === 'commitTerrain') {
+		teavm.exports.commitTerrainEdit();
+		return { handled: true };
+	}
+	if (op === 'rollbackTerrain') {
+		teavm.exports.rollbackTerrainEdit();
+		return { handled: true };
+	}
+	if (op === 'edit') {
+		return { handled: false, fallback: 'edit-operation-not-migrated' };
 	}
 	if (op === 'generate') {
 		if (!capabilities?.generate) {
@@ -91,6 +119,7 @@ self.onmessage = async (event) => {
 		const response = { id, ok: true, result };
 		const transfer = [];
 		if (result?.projectBytes instanceof ArrayBuffer) transfer.push(result.projectBytes);
+		if (result?.deltaBytes instanceof ArrayBuffer) transfer.push(result.deltaBytes);
 		self.postMessage(response, transfer);
 		log('request:success', { op, handled: result?.handled, durationMs: Math.round(performance.now() - startedAt) });
 	} catch (error) {

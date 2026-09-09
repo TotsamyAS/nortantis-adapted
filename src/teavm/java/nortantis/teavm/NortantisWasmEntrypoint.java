@@ -19,6 +19,7 @@ public final class NortantisWasmEntrypoint
 	private static MapSettings currentSettings;
 	private static byte[] currentProjectBytes;
 	private static boolean initialized;
+	private static final WasmTerrainEditor terrainEditor = new WasmTerrainEditor();
 
 	private NortantisWasmEntrypoint()
 	{
@@ -43,7 +44,7 @@ public final class NortantisWasmEntrypoint
 	public static String probe()
 	{
 		initialize();
-		return "{\"runtime\":\"teavm-wasm-gc\",\"projectValidation\":true,\"projectRoundTrip\":\"opaque-bytes\",\"generate\":false,\"render\":false,\"edit\":false,\"transport\":\"typed-array\"}";
+		return "{\"runtime\":\"teavm-wasm-gc\",\"projectValidation\":true,\"projectRoundTrip\":\"opaque-before-local-edit\",\"generate\":false,\"render\":false,\"edit\":false,\"terrainStroke\":true,\"transport\":\"typed-array\"}";
 	}
 
 	@JSExport
@@ -57,6 +58,45 @@ public final class NortantisWasmEntrypoint
 		currentSettings = MapSettings.fromJsonWithoutPostLoadConversions(new String(projectBytes, StandardCharsets.UTF_8));
 		currentProjectBytes = copyBytes(projectBytes);
 		return true;
+	}
+
+	@JSExport
+	public static boolean installTopology(byte[] topologyBytes)
+	{
+		initialize();
+		if (currentSettings == null)
+		{
+			throw new IllegalStateException("Open a Nortantis project before installing topology");
+		}
+		terrainEditor.installTopology(topologyBytes);
+		return true;
+	}
+
+
+	@JSExport
+	public static byte[] editTerrain(byte[] commandBytes)
+	{
+		initialize();
+		if (currentSettings == null)
+		{
+			throw new IllegalStateException("No Nortantis project is open in the Wasm runtime");
+		}
+		return terrainEditor.applyStroke(currentSettings, commandBytes);
+	}
+
+	@JSExport
+	public static void commitTerrainEdit()
+	{
+		terrainEditor.commit();
+	}
+
+	@JSExport
+	public static void rollbackTerrainEdit()
+	{
+		if (currentSettings != null)
+		{
+			terrainEditor.rollback(currentSettings);
+		}
 	}
 
 	@JSExport
