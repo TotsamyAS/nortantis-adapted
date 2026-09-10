@@ -441,9 +441,11 @@
 		byId('regionColorSwatch').style.setProperty('--picker-color', normalized);
 		document
 			.querySelectorAll('[data-region-color]')
-			.forEach((button) =>
-				button.classList.toggle('active', button.dataset.regionColor === normalized)
-			);
+			.forEach((button) => {
+				const selected = button.dataset.regionColor === normalized;
+				button.classList.toggle('active', selected);
+				button.setAttribute('aria-pressed', String(selected));
+			});
 		renderRegionColorControls();
 	}
 
@@ -489,6 +491,7 @@
 			button.style.setProperty('--swatch-color', color);
 			button.setAttribute('aria-label', label('regionColorPreset', { color }));
 			button.classList.toggle('active', state.regionColor.toLowerCase() === color);
+			button.setAttribute('aria-pressed', String(state.regionColor.toLowerCase() === color));
 			button.onclick = () => setRegionColor(color);
 			palette.append(button);
 		});

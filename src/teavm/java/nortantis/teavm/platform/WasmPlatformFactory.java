@@ -5,6 +5,9 @@ import java.io.IOException;
 import java.io.ByteArrayInputStream;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Arrays;
+import java.util.LinkedList;
+import java.util.function.Supplier;
 import org.teavm.jso.JSBody;
 import org.teavm.jso.JSObject;
 import org.teavm.jso.core.JSPromise;
@@ -18,6 +21,7 @@ import nortantis.platform.Image;
 import nortantis.platform.ImageHelper;
 import nortantis.platform.ImageType;
 import nortantis.platform.PlatformFactory;
+import nortantis.platform.PixelReader;
 
 /**
  * Browser platform boundary for the original Java renderer. Assets are installed before opening a
@@ -53,10 +57,94 @@ public final class WasmPlatformFactory extends PlatformFactory
 	@Override
 	protected ImageHelper createImageHelper()
 	{
-		return new ImageHelper()
-		{
-		};
+		return new CachedImageHelper();
 	}
+
+    /** Memoizes original convolution results; color changes often reuse identical masks. */
+    static final class CachedImageHelper extends ImageHelper
+    {
+        // Bound retained CPU image samples, input samples and kernel coefficients.
+        private static final long CACHE_BYTES = 32L * 1024 * 1024;
+        private final LinkedList<Convolution> convolutions = new LinkedList<>();
+        private long retainedBytes;
+        long cacheHits, cacheMisses;
+
+        @Override public Image convolveGrayscale(Image input, float[][] kernel, boolean contrast, boolean pad)
+        {
+            ImageType outputType = input.getType() == ImageType.Grayscale16Bit ? ImageType.Grayscale16Bit : ImageType.Grayscale8Bit;
+            return cached(input, kernel, contrast, pad, 0, outputType, false,
+                    () -> super.convolveGrayscale(input, kernel, contrast, pad));
+        }
+
+        @Override public Image convolveGrayscaleThenScale(Image input, float[][] kernel, float scale, boolean pad, ImageType outputType)
+        {
+            return cached(input, kernel, false, pad, scale, outputType, true,
+                    () -> super.convolveGrayscaleThenScale(input, kernel, scale, pad, outputType));
+        }
+
+        private Image cached(Image input, float[][] kernel, boolean contrast, boolean pad, float scale,
+                ImageType outputType, boolean scaled, Supplier<Image> calculate)
+        {
+            long bytes = (long) input.getWidth() * input.getHeight() * 8;
+            for (float[] row : kernel) bytes += (long) row.length * 4;
+            if (bytes > CACHE_BYTES) return calculate.get();
+            int[] samples = new int[input.getWidth() * input.getHeight()];
+            try (PixelReader pixels = input.createPixelReader())
+            {
+                int index = 0;
+                for (int y = 0; y < input.getHeight(); y++)
+                    for (int x = 0; x < input.getWidth(); x++) samples[index++] = pixels.getGrayLevel(x, y);
+            }
+            int hash = Arrays.hashCode(samples);
+            var iterator = convolutions.iterator();
+            while (iterator.hasNext())
+            {
+                Convolution entry = iterator.next();
+                if (entry.hash == hash && entry.width == input.getWidth() && entry.height == input.getHeight()
+                        && entry.inputType == input.getType() && entry.output.getType() == outputType
+                        && entry.contrast == contrast && entry.pad == pad && entry.scaled == scaled
+                        && Float.compare(entry.scale, scale) == 0 && Arrays.deepEquals(entry.kernel, kernel)
+                        && Arrays.equals(entry.samples, samples))
+                {
+                    iterator.remove();
+                    convolutions.addFirst(entry);
+                    cacheHits++;
+                    // Callers can mutate or close the result without changing the cached image.
+                    return entry.output.deepCopy();
+                }
+            }
+            cacheMisses++;
+            Image result = calculate.get();
+            while (!convolutions.isEmpty() && (retainedBytes + bytes > CACHE_BYTES || convolutions.size() >= 128))
+            {
+                Convolution removed = convolutions.removeLast();
+                retainedBytes -= removed.bytes;
+                removed.output.close();
+            }
+            Convolution entry = new Convolution();
+            entry.width = input.getWidth(); entry.height = input.getHeight(); entry.inputType = input.getType();
+            entry.samples = samples; entry.hash = hash; entry.bytes = bytes;
+            entry.contrast = contrast; entry.pad = pad; entry.scale = scale; entry.scaled = scaled;
+            entry.kernel = new float[kernel.length][];
+            for (int i = 0; i < kernel.length; i++) entry.kernel[i] = kernel[i].clone();
+            entry.output = result.deepCopy();
+            convolutions.addFirst(entry);
+            retainedBytes += bytes;
+            return result;
+        }
+
+        private static final class Convolution
+        {
+            int width, height, hash;
+            long bytes;
+            ImageType inputType;
+            int[] samples;
+            float[][] kernel;
+            boolean contrast, pad, scaled;
+            float scale;
+            Image output;
+        }
+    }
 
 	@Override
 	public Image createImage(int width, int height, ImageType type)

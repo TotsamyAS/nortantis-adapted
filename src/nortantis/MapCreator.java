@@ -237,14 +237,13 @@ public class MapCreator implements WarningLogger
 		// The bounds to replace in the original map.
 		Rectangle replaceBounds = centersChangedBounds.pad(effectsPadding, effectsPadding);
 
-		// Refresh the center lookup (grid slice polygons and, in pixel mode, the lookup table) for every center whose noisy edges were
-		// rebuilt - not just the directly-edited centers. Coastline/region-boundary smoothing can move corners on centers beyond the edited
-		// set, so their noisy edges (and therefore their slice polygons) changed too; if we only refreshed the edited centers + their
-		// immediate neighbors, those farther centers would keep stale geometry and findClosestCenter would return the wrong center near the
-		// edited coastline.
-		Set<Center> centersToRefreshLookup = new HashSet<>(centersChanged);
-		centersToRefreshLookup.addAll(centersChangedThatAffectedLandOrRegionBoundaries);
-		mapParts.graph.updateCenterLookupTable(centersToRefreshLookup);
+		// Refresh the center lookup only where noisy edges were actually rebuilt. Color-only region edits can include every center in a
+		// large region even though none of their geometry changed; rebuilding their lookup slices makes recoloring unnecessarily expensive.
+		// The set returned by applyCenterEdits already contains both directly changed centers and any extra centers moved by smoothing.
+		if (!centersChangedThatAffectedLandOrRegionBoundaries.isEmpty())
+		{
+			mapParts.graph.updateCenterLookupTable(centersChangedThatAffectedLandOrRegionBoundaries);
+		}
 
 		TextDrawer textDrawer = new TextDrawer(settings);
 		textDrawer.setMapTexts(settings.edits.text);
@@ -1897,9 +1896,8 @@ public class MapCreator implements WarningLogger
 		for (CenterEdit cEdit : centerEditChanges)
 		{
 			Center center = graph.centers.get(cEdit.index);
-			centersChanged.add(center);
 			Integer currentRegionId = center.region == null ? null : center.region.id;
-			boolean needsRebuild = center.isWater != cEdit.isWater || currentRegionId != cEdit.regionId;
+			boolean needsRebuild = center.isWater != cEdit.isWater || !Objects.equals(currentRegionId, cEdit.regionId);
 			center.isWater = cEdit.isWater;
 			center.isLake = cEdit.isLake;
 
@@ -1909,12 +1907,9 @@ public class MapCreator implements WarningLogger
 				// region can be null if the map is edited while drawing it. If
 				// that happens, then the region color of this center will be
 				// updated the next time the map draws.
-				if (region != null)
+				if (region != null && (center.region == null || center.region.id != region.id))
 				{
-					if (center.region != null && center.region.id != region.id)
-					{
-						needsRebuild = true;
-					}
+					needsRebuild = true;
 					region.addAndSetRegion(center);
 					// We don't know which region the center came from, so
 					// remove it from all of them except the one it is in.
@@ -1937,11 +1932,15 @@ public class MapCreator implements WarningLogger
 
 			if (needsRebuild)
 			{
+				centersChanged.add(center);
 				needsRebuildNoisyEdges.add(center);
 			}
 		}
 
-		needsRebuildNoisyEdges.addAll(graph.smoothCoastlinesAndRegionBoundariesIfNeeded(centersChanged, graph.noisyEdges.getLineStyle(), areRegionBoundariesVisible));
+		if (!centersChanged.isEmpty())
+		{
+			needsRebuildNoisyEdges.addAll(graph.smoothCoastlinesAndRegionBoundariesIfNeeded(centersChanged, graph.noisyEdges.getLineStyle(), areRegionBoundariesVisible));
+		}
 
 		for (Center center : needsRebuildNoisyEdges)
 		{
