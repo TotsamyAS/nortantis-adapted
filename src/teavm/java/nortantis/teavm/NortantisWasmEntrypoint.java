@@ -24,6 +24,8 @@ public final class NortantisWasmEntrypoint
     private static EditorSession session;
     private static boolean initialized;
     private static boolean renderValid;
+    private static double[][] topologyState;
+    private static double[] topologyScratch = new double[32];
 
     public static void main(String[] args) { initialize(); }
     private static void initialize() {
@@ -128,7 +130,7 @@ public final class NortantisWasmEntrypoint
                 }
                 long renderedAt=System.currentTimeMillis();
                 session.commitHistory(historyBefore,command);
-                JSObject response=result(bounds,true,type.startsWith("terrain.") || type.startsWith("region."));
+                JSObject response=result(bounds,true,firstRegionPaint);
                 editTiming(type,(int)(copiedAt-startedAt),(int)(appliedAt-copiedAt),
                     (int)(renderedAt-appliedAt),(int)(System.currentTimeMillis()-renderedAt),changed.size());
                 return response;
@@ -203,13 +205,47 @@ public final class NortantisWasmEntrypoint
             if(icon==null) throw new IllegalArgumentException("Missing icon");
             double scale=Math.min(96.0/icon.image.getWidth(),96.0/icon.image.getHeight());
             try(Image scaled=icon.image.scale(org.imgscalr.Scalr.Method.QUALITY,Math.max(1,(int)Math.round(icon.image.getWidth()*scale)),Math.max(1,(int)Math.round(icon.image.getHeight()*scale)))) {
-                return frame(((WasmImage)scaled).rgba(new IntRectangle(0,0,scaled.getWidth(),scaled.getHeight())),0,0,scaled.getWidth(),scaled.getHeight(),"{}",null,false);
+                return frame(((WasmImage)scaled).rgba(new IntRectangle(0,0,scaled.getWidth(),scaled.getHeight())),0,0,scaled.getWidth(),scaled.getHeight(),"{}",null,null,false);
             }
         });
     }
     private static String topology() {
         StringBuilder json=new StringBuilder();
         appendPolygonsJson(json,new HashSet<>(session.mapParts.graph.centers),session,true);
+        return json.toString();
+    }
+    private static String topologyChanges(boolean full) {
+        List<Center> centers=session.mapParts.graph.centers;
+        if(full || topologyState==null || topologyState.length!=centers.size())
+            topologyState=new double[centers.size()][];
+        Set<Center> updates=new LinkedHashSet<>();
+        // Smoothing may move shared corners beyond the brush's selected centers.
+        // Compare numeric geometry everywhere, but serialize only changed polygons.
+        for(Center center:centers) {
+            CenterEdit edit=session.settings.edits.centerEdits.get(center.index);
+            Integer region=edit!=null ? edit.regionId : center.region==null ? null : center.region.id;
+            int length=5+center.corners.size()*2;
+            if(topologyScratch.length<length) topologyScratch=new double[length];
+            topologyScratch[0]=center.loc.x; topologyScratch[1]=center.loc.y;
+            topologyScratch[2]=(edit!=null ? edit.isWater : center.isWater) ? 1 : 0;
+            topologyScratch[3]=(edit!=null ? edit.isLake : center.isLake) ? 1 : 0;
+            topologyScratch[4]=region==null ? -1 : region;
+            for(int i=0;i<center.corners.size();i++) {
+                var corner=center.corners.get(i);
+                Point point=corner==null ? null : corner.loc;
+                topologyScratch[5+i*2]=point==null ? Double.POSITIVE_INFINITY : point.x;
+                topologyScratch[6+i*2]=point==null ? Double.POSITIVE_INFINITY : point.y;
+            }
+            double[] previous=topologyState[center.index];
+            boolean different=previous==null || previous.length!=length;
+            for(int i=0;!different && i<length;i++) different=previous[i]!=topologyScratch[i];
+            if(different) {
+                topologyState[center.index]=Arrays.copyOf(topologyScratch,length);
+                updates.add(center);
+            }
+        }
+        StringBuilder json=new StringBuilder();
+        appendPolygonsJson(json,updates,session,true);
         return json.toString();
     }
     private static String metadata() {
@@ -219,9 +255,10 @@ public final class NortantisWasmEntrypoint
         IntRectangle clipped=bounds==null ? null : bounds.findIntersection(fullBounds());
         if(clipped!=null && clipped.isEmpty()) clipped=null;
         Uint8ClampedArray rgba=clipped==null ? null : ((WasmImage)session.map).rgba(clipped);
+        String polygons=changed || includeTopology ? topologyChanges(includeTopology) : null;
         return frame(rgba,clipped==null ? 0 : clipped.x,clipped==null ? 0 : clipped.y,clipped==null ? 0 : clipped.width,
-            clipped==null ? 0 : clipped.height,metadata(),includeTopology ? topology() : null,changed);
+            clipped==null ? 0 : clipped.height,metadata(),includeTopology ? polygons : null,includeTopology ? null : polygons,changed);
     }
-    @JSBody(params={"rgba","x","y","width","height","metadata","topology","changed"},script="return {handled:true,ok:true,rgba:rgba,x:x,y:y,width:width,height:height,metadata:JSON.parse(metadata),polygons:topology===null?null:JSON.parse(topology),changed:changed};")
-    private static native JSObject frame(Uint8ClampedArray rgba,int x,int y,int width,int height,String metadata,String topology,boolean changed);
+    @JSBody(params={"rgba","x","y","width","height","metadata","topology","updates","changed"},script="return {handled:true,ok:true,rgba:rgba,x:x,y:y,width:width,height:height,metadata:JSON.parse(metadata),polygons:topology===null?null:JSON.parse(topology),polygonUpdates:updates===null?null:JSON.parse(updates),changed:changed};")
+    private static native JSObject frame(Uint8ClampedArray rgba,int x,int y,int width,int height,String metadata,String topology,String updates,boolean changed);
 }

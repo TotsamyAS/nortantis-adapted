@@ -5,6 +5,7 @@ import java.util.Arrays;
 import nortantis.Stroke;
 import nortantis.StrokeType;
 import nortantis.geom.FloatPoint;
+import nortantis.geom.IntRectangle;
 import nortantis.platform.*;
 import org.teavm.jso.JSBody;
 import org.teavm.jso.JSObject;
@@ -46,7 +47,7 @@ final class WasmPainter extends Painter
         context.clip();
         context.drawImage(source.canvas(),source.xOffset,source.yOffset,image.getWidth(),image.getHeight(),x,y,width,height);
         context.restore();
-        target.drawn();
+        drawnRectangle(x,y,width,height);
     }
     @Override public void setAlphaComposite(AlphaComposite composite) { setAlphaComposite(composite,1); }
     @Override public void setAlphaComposite(AlphaComposite composite, float alpha)
@@ -65,7 +66,17 @@ final class WasmPainter extends Painter
     @Override public Color getColor() { return color; }
     @Override public void drawRect(int x,int y,int w,int h) { context.strokeRect(x,y,w,h); target.drawn(); }
     @Override public void fillRect(int x,int y,int w,int h) {
-        context.save(); context.beginPath(); context.rect(x,y,w,h); context.clip(); context.fillRect(x,y,w,h); context.restore(); target.drawn();
+        context.save(); context.beginPath(); context.rect(x,y,w,h); context.clip(); context.fillRect(x,y,w,h); context.restore(); drawnRectangle(x,y,w,h);
+    }
+    private void drawnRectangle(int x,int y,int width,int height) {
+        double[] m=transformValues(context);
+        double x0=m[0]*x+m[2]*y+m[4], y0=m[1]*x+m[3]*y+m[5];
+        double dx=m[0]*width, dy=m[1]*width, ex=m[2]*height, ey=m[3]*height;
+        int left=(int)Math.floor(x0+Math.min(0,dx)+Math.min(0,ex));
+        int top=(int)Math.floor(y0+Math.min(0,dy)+Math.min(0,ey));
+        int right=(int)Math.ceil(x0+Math.max(0,dx)+Math.max(0,ex));
+        int bottom=(int)Math.ceil(y0+Math.max(0,dy)+Math.max(0,ey));
+        target.drawn(new IntRectangle(left,top,right-left,bottom-top));
     }
     @Override public void rotate(double angle,double x,double y) { context.translate(x,y); context.rotate(angle); context.translate(-x,-y); }
     @Override public void translate(double x,double y) { context.translate(x,y); }

@@ -1147,6 +1147,8 @@
             state.topologyLoading = false;
             state.topology = buildTopology(result.polygons);
             state.topologySessionId = sessionId;
+        } else if (Array.isArray(result.polygonUpdates) && topologyReady()) {
+            updateTopology(result.polygonUpdates);
         }
         if (!state.hasFit) fit(); else applyTransform();
         renderOverlay();
@@ -1481,6 +1483,40 @@
 
 	function topologyReady() {
 		return Boolean(state.topology && state.topologySessionId === state.sessionId);
+	}
+
+	function updateTopology(updates) {
+		const topology = state.topology;
+		const { grid, cellSize, keyFor } = topology;
+		const visitBuckets = (polygon, visit) => {
+			for (let x = Math.floor(polygon.minX / cellSize); x <= Math.floor(polygon.maxX / cellSize); x++)
+				for (let y = Math.floor(polygon.minY / cellSize); y <= Math.floor(polygon.maxY / cellSize); y++)
+					visit(keyFor(x, y));
+		};
+		for (const raw of updates) {
+			const next = normalizeTopologyPolygon(raw);
+			if (!next) continue;
+			const previous = topology.byId.get(next.index);
+			if (previous) {
+				visitBuckets(previous, (key) => {
+					const bucket = grid.get(key);
+					if (!bucket) return;
+					const index = bucket.indexOf(previous);
+					if (index >= 0) bucket.splice(index, 1);
+					if (!bucket.length) grid.delete(key);
+				});
+				Object.assign(previous, next);
+			} else {
+				topology.byId.set(next.index, next);
+				topology.polygons.push(next);
+			}
+			const polygon = previous || next;
+			visitBuckets(polygon, (key) => {
+				const bucket = grid.get(key);
+				if (bucket) bucket.push(polygon);
+				else grid.set(key, [polygon]);
+			});
+		}
 	}
 
 	function topologyCandidates(point, radius) {
@@ -2115,6 +2151,11 @@
 					previous.payload.type === payload.type &&
 					previous.payload.historyGroup === payload.historyGroup
 				) {
+					if (payload.type === 'terrain.stroke') {
+						// Keep every sample while one frame is rendering; replacing a
+						// queued stroke would leave holes in a fast drag.
+						payload = { ...payload, points: [...previous.payload.points, ...payload.points] };
+					}
 					settleOptimisticCommit(previous.optimisticCommit, false);
 					previous.resolve?.(null);
 					state.operationQueue[state.operationQueue.length - 1] = {
@@ -2197,8 +2238,9 @@
 	}
 
 	function addTerrainGestureSample(gesture, point) {
-		if (gesture.points.length >= MAX_TERRAIN_STROKE_POINTS) return;
+		if (gesture.sampleCount >= MAX_TERRAIN_STROKE_POINTS) return;
 		gesture.points.push([point.x, point.y]);
+		gesture.sampleCount += 1;
 		gesture.lastPoint = point;
 	}
 
@@ -2209,6 +2251,10 @@
 			mode: state.terrainMode,
 			radius: state.terrainRadius / 2,
 			points: [],
+			sampleCount: 0,
+			historyGroup: state.historyGroup,
+			sessionId: state.sessionId,
+			pending: null,
 			lastPoint: null,
 			startedAt: performance.now()
 		};
@@ -2219,6 +2265,7 @@
 			mode: gesture.mode,
 			radius: gesture.radius
 		});
+		flushTerrainGesture(gesture);
 	}
 
 	function appendTerrainGesture(point) {
@@ -2234,7 +2281,7 @@
 		if (distance < spacing) return;
 		const steps = Math.min(
 			Math.ceil(distance / spacing),
-			MAX_TERRAIN_STROKE_POINTS - gesture.points.length
+			MAX_TERRAIN_STROKE_POINTS - gesture.sampleCount
 		);
 		for (let step = 1; step <= steps; step += 1) {
 			const ratio = step / steps;
@@ -2243,23 +2290,32 @@
 				y: previous.y + (point.y - previous.y) * ratio
 			});
 		}
+		flushTerrainGesture(gesture);
 	}
 
-	async function finishTerrainGesture() {
-		const gesture = state.terrainGesture;
-		state.terrainGesture = null;
-		if (!gesture?.points.length) return;
+	function flushTerrainGesture(gesture) {
+		if (!gesture.points.length || gesture.sessionId !== state.sessionId) return;
+		const points = gesture.points.splice(0);
 		clientLog('GESTURE_BATCH_LOGGING', 'terrain:flush', {
 			token: gesture.token,
-			pointCount: gesture.points.length,
+			pointCount: points.length,
 			drawDurationMs: Math.round(performance.now() - gesture.startedAt)
 		});
-		await sendEdit({
+		gesture.pending = sendEdit({
 			type: 'terrain.stroke',
+			historyGroup: gesture.historyGroup,
 			mode: gesture.mode,
 			radius: gesture.radius,
-			points: gesture.points
-		});
+			points
+		}, true);
+	}
+
+	function finishTerrainGesture() {
+		const gesture = state.terrainGesture;
+		state.terrainGesture = null;
+		if (!gesture) return;
+		flushTerrainGesture(gesture);
+		return gesture.pending;
 	}
 
 	function cancelTerrainGesture() {

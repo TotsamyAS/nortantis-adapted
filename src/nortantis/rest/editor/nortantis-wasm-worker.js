@@ -99,12 +99,17 @@ async function processQueue() {
             const result = await handle(op, payload);
             const transfer = [];
             if (result.rgba && ArrayBuffer.isView(result.rgba)) {
-                result.rgba = transferableCopy(result.rgba);
+                // WasmImage.rgba returns fresh getImageData storage, never Wasm memory.
+                const pixels = result.rgba;
+                result.rgba = pixels.byteOffset === 0 && pixels.byteLength === pixels.buffer.byteLength
+                    ? pixels.buffer : transferableCopy(pixels);
                 transfer.push(result.rgba);
             }
             if (result.projectBytes instanceof ArrayBuffer) transfer.push(result.projectBytes);
             self.postMessage({id, ok:true, result}, transfer);
-            log('request:success', {op, durationMs:Math.round(performance.now()-startedAt)});
+            log('request:success', {op, durationMs:Math.round(performance.now()-startedAt),
+                ...(op === 'edit' ? {width:result.width, height:result.height,
+                    polygonCount:result.polygons?.length || 0, polygonUpdates:result.polygonUpdates?.length || 0} : {})});
         } catch (error) {
             self.postMessage({id, ok:false, error:errorText(error)});
             log('request:error', {op, error:errorText(error)});
