@@ -1,6 +1,14 @@
 package nortantis.teavm.platform;
 
 import java.io.InputStream;
+import java.io.IOException;
+import java.io.ByteArrayInputStream;
+import java.util.HashMap;
+import java.util.Map;
+import org.teavm.jso.JSBody;
+import org.teavm.jso.JSObject;
+import org.teavm.jso.core.JSPromise;
+import nortantis.util.Assets;
 
 import nortantis.platform.BackgroundTask;
 import nortantis.platform.Color;
@@ -12,16 +20,35 @@ import nortantis.platform.ImageType;
 import nortantis.platform.PlatformFactory;
 
 /**
- * TeaVM platform boundary. Color/font support is enough for project parsing and reachability analysis.
- * Image/Painter are intentionally hard failures until the OffscreenCanvas backend is migrated; the Worker
- * converts those failures into an explicit REST fallback rather than silently changing rendering algorithms.
+ * Browser platform boundary for the original Java renderer. Assets are installed before opening a
+ * project; drawing uses OffscreenCanvas and image files are decoded asynchronously inside the Worker.
  */
 public final class WasmPlatformFactory extends PlatformFactory
 {
-	private static UnsupportedOperationException imageBackendMissing()
-	{
-		return new UnsupportedOperationException("TeaVM browser Image/Painter backend is not migrated yet; use JavaRESTSERVER fallback");
-	}
+    private static final Map<String, byte[]> resources = new HashMap<>();
+
+    public static void installResource(String path, byte[] bytes)
+    {
+        resources.put(normalize(path), bytes);
+    }
+
+    private static String normalize(String path)
+    {
+        String normalized = path.replace('\\', '/');
+        return normalized.startsWith("/") ? normalized.substring(1) : normalized;
+    }
+
+    public static void initializeResources()
+    {
+        // The Worker only has installed resources, not APPDATA/user.home. Reuse the existing
+        // packaged-only switch (historically named for tests) before any icon art-pack lookup.
+        Assets.disableAddedArtPacksForUnitTests();
+        Assets.setAssetInputStreamProvider(path -> {
+            byte[] bytes = resources.get(normalize(path));
+            if(bytes == null) throw new IOException("Browser resource is not installed: " + path);
+            return new ByteArrayInputStream(bytes);
+        });
+    }
 
 	@Override
 	protected ImageHelper createImageHelper()
@@ -34,31 +61,50 @@ public final class WasmPlatformFactory extends PlatformFactory
 	@Override
 	public Image createImage(int width, int height, ImageType type)
 	{
-		throw imageBackendMissing();
+		return new WasmImage(width, height, type);
 	}
 
 	@Override
 	public Image createImage(int width, int height, ImageType type, boolean forceCPU)
 	{
-		throw imageBackendMissing();
+		return createImage(width, height, type);
 	}
 
 	@Override
 	public Image readImage(String filePath)
 	{
-		throw imageBackendMissing();
+        byte[] bytes = resources.get(normalize(filePath));
+        if(bytes == null) throw new IllegalArgumentException("Browser image is not installed: " + filePath);
+        return decodeImage(bytes);
 	}
 
 	@Override
 	public Image readImage(InputStream stream)
 	{
-		throw imageBackendMissing();
+        try { return decodeImage(stream.readAllBytes()); }
+        catch(IOException e) { throw new RuntimeException("Unable to decode browser image", e); }
 	}
+
+    private static Image decodeImage(byte[] bytes)
+    {
+        ImageType type = ImageType.ARGB;
+        if(bytes.length > 25 && bytes[0] == (byte)137 && bytes[1] == 80 && bytes[2] == 78 && bytes[3] == 71) {
+            int colorType = bytes[25] & 255;
+            if(colorType == 0) {
+                if(bytes[24] == 16) throw new IllegalArgumentException("16-bit PNG decoding requires a lossless browser decoder");
+                type = bytes[24] == 1 ? ImageType.Binary : ImageType.Grayscale8Bit;
+            } else if(colorType == 2) type = ImageType.RGB;
+        }
+        return WasmImage.fromBitmap(decode(bytes).await(), type);
+    }
+
+    @JSBody(params="bytes", script="return createImageBitmap(new Blob([bytes]));")
+    private static native JSPromise<JSObject> decode(byte[] bytes);
 
 	@Override
 	public void writeImage(Image image, String filePath)
 	{
-		throw imageBackendMissing();
+		throw new UnsupportedOperationException("Image export belongs to the server; browser edits return RGBA");
 	}
 
 	@Override

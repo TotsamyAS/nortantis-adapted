@@ -1,130 +1,227 @@
 package nortantis.teavm;
 
+import static nortantis.editor.EditorCommands.*;
 import java.nio.charset.StandardCharsets;
-
-import org.teavm.jso.JSExport;
-
-import nortantis.MapSettings;
+import java.util.*;
+import nortantis.*;
+import nortantis.editor.*;
+import nortantis.geom.*;
+import nortantis.graph.voronoi.Center;
+import nortantis.platform.Image;
 import nortantis.platform.PlatformFactory;
+import nortantis.teavm.platform.WasmImage;
 import nortantis.teavm.platform.WasmPlatformFactory;
+import org.json.simple.JSONObject;
+import org.json.simple.parser.JSONParser;
+import org.teavm.jso.*;
+import org.teavm.jso.core.JSPromise;
+import org.teavm.jso.typedarrays.Uint8ClampedArray;
+import org.teavm.jso.typedarrays.Uint8Array;
 
-/**
- * TeaVM/Wasm GC entry point used by nortantis-wasm-worker.js.
- *
- * Keep this layer deliberately thin: it owns browser-runtime state and exposes original Java core methods.
- * Complex Nortantis algorithms remain in the existing Java classes and are made reachable from TeaVM here.
- */
+/** Owns the editor session inside one Worker. All edit algorithms are shared with the JVM editor. */
 public final class NortantisWasmEntrypoint
 {
-	private static MapSettings currentSettings;
-	private static byte[] currentProjectBytes;
-	private static boolean initialized;
-	private static final WasmTerrainEditor terrainEditor = new WasmTerrainEditor();
+    private static EditorSession session;
+    private static boolean initialized;
+    private static boolean renderValid;
 
-	private NortantisWasmEntrypoint()
-	{
-	}
+    public static void main(String[] args) { initialize(); }
+    private static void initialize() {
+        if(initialized) return;
+        PlatformFactory.setInstance(new WasmPlatformFactory());
+        initialized=true;
+    }
+    @JSExport public static String probe() {
+        initialize();
+        return "{\"runtime\":\"teavm-wasm-gc\",\"projectValidation\":true,\"projectRoundTrip\":\"canonical\",\"generate\":false,\"render\":true,\"edit\":true,\"transport\":\"rgba\"}";
+    }
+    @JSExport public static void installResource(String path,byte[] bytes) { WasmPlatformFactory.installResource(path,bytes); }
+    @JSExport public static void initializeResources() { WasmPlatformFactory.initializeResources(); }
 
-	public static void main(String[] args)
-	{
-		initialize();
-	}
+    // Promise values must already be JS objects: generics do not marshal Java strings/arrays.
+    private static <T extends JSObject> JSPromise<T> callAsync(java.util.concurrent.Callable<T> operation) {
+        return JSPromise.callAsync(() -> {
+            try { return operation.call(); }
+            catch(Exception error) {
+                reportJavaError(error.getClass().getName() + ": " + error.getMessage());
+                throw error;
+            }
+        });
+    }
+    @JSBody(params="message",script="console.error('[nortantis-teavm-java] ' + message);")
+    private static native void reportJavaError(String message);
 
-	private static void initialize()
-	{
-		if (initialized)
-		{
-			return;
-		}
-		PlatformFactory.setInstance(new WasmPlatformFactory());
-		initialized = true;
-	}
+    @JSExport public static JSPromise<JSObject> openProject(byte[] bytes,int previewMaxDimension) {
+        return callAsync(() -> {
+            initialize();
+            if(bytes == null || bytes.length == 0) throw new IllegalArgumentException("Empty project");
+            if(previewMaxDimension < 1 || previewMaxDimension > 8192) throw new IllegalArgumentException("Invalid preview size");
+            // The server supplies canonical projects after its load/generation migrations.
+            MapSettings settings=MapSettings.fromJsonWithoutPostLoadConversions(new String(bytes,StandardCharsets.UTF_8));
+            // Resolution in this snapshot was already fitted by the server. Fitting
+            // rounded preview dimensions again shrinks the map on every recreation.
+            EditorSession next=createSession(settings,null);
+            if(session!=null) session.close();
+            session=next;
+            renderValid=true;
+            return result(fullBounds(),true,true);
+        });
+    }
+    private static EditorSession createSession(MapSettings settings,Dimension dimensions) {
+        MapParts parts=new MapParts();
+        try {
+            MapCreator creator=new MapCreator();
+            creator.overrideMemoryMode(true);
+            Image map=creator.createMap(settings,dimensions,parts);
+            ensureEdits(settings);
+            if(!settings.edits.isInitialized()) settings.edits.initializeCenterEdits(parts.graph.centers);
+            if(settings.edits.regionEdits.isEmpty()) settings.edits.initializeRegionEdits(parts.graph.regions.values());
+            return new EditorSession(settings,parts,map,dimensions);
+        } catch(RuntimeException e) { parts.closeImages(); throw e; }
+    }
+    private static void requireSession() { if(session==null) throw new IllegalStateException("No editor session"); }
+    private static void requireRender() { requireSession(); if(!renderValid) throw new IllegalStateException("Reload the project after the renderer failed"); }
+    private static IntRectangle fullBounds() { return new IntRectangle(0,0,session.map.getWidth(),session.map.getHeight()); }
+    private static IntRectangle union(IntRectangle a,IntRectangle b) { return a==null ? b : a.add(b); }
 
-	@JSExport
-	public static String probe()
-	{
-		initialize();
-		return "{\"runtime\":\"teavm-wasm-gc\",\"projectValidation\":true,\"projectRoundTrip\":\"opaque-before-local-edit\",\"generate\":false,\"render\":false,\"edit\":false,\"terrainStroke\":true,\"transport\":\"typed-array\"}";
-	}
-
-	@JSExport
-	public static boolean openProject(byte[] projectBytes)
-	{
-		initialize();
-		if (projectBytes == null || projectBytes.length == 0)
-		{
-			throw new IllegalArgumentException("Empty Nortantis project");
-		}
-		currentSettings = MapSettings.fromJsonWithoutPostLoadConversions(new String(projectBytes, StandardCharsets.UTF_8));
-		currentProjectBytes = copyBytes(projectBytes);
-		return true;
-	}
-
-	@JSExport
-	public static boolean installTopology(byte[] topologyBytes)
-	{
-		initialize();
-		if (currentSettings == null)
-		{
-			throw new IllegalStateException("Open a Nortantis project before installing topology");
-		}
-		terrainEditor.installTopology(topologyBytes);
-		return true;
-	}
-
-
-	@JSExport
-	public static byte[] editTerrain(byte[] commandBytes)
-	{
-		initialize();
-		if (currentSettings == null)
-		{
-			throw new IllegalStateException("No Nortantis project is open in the Wasm runtime");
-		}
-		return terrainEditor.applyStroke(currentSettings, commandBytes);
-	}
-
-	@JSExport
-	public static void commitTerrainEdit()
-	{
-		terrainEditor.commit();
-	}
-
-	@JSExport
-	public static void rollbackTerrainEdit()
-	{
-		if (currentSettings != null)
-		{
-			terrainEditor.rollback(currentSettings);
-		}
-	}
-
-	@JSExport
-	public static byte[] currentProject()
-	{
-		initialize();
-		if (currentSettings == null || currentProjectBytes == null)
-		{
-			throw new IllegalStateException("No Nortantis project is open in the Wasm runtime");
-		}
-		return copyBytes(currentProjectBytes);
-	}
-
-	private static byte[] copyBytes(byte[] source)
-	{
-		byte[] copy = new byte[source.length];
-		System.arraycopy(source, 0, copy, 0, source.length);
-		return copy;
-	}
-
-	/*
-	 * Generation/render exports intentionally stay out of the TeaVM reachability graph until their
-	 * browser platform dependencies are migrated. Keeping them exported here pulled JVM-only code
-	 * (JTransforms/jlargearrays Unsafe, java.util.concurrent executors, filesystem APIs, etc.) into
-	 * every Wasm build even though the Worker already advertises render/edit as unavailable and
-	 * falls back to JavaRESTSERVER.
-	 *
-	 * The original Java algorithms remain untouched. Re-enable exports incrementally as the Java
-	 * platform/resource implementations become TeaVM-compatible.
-	 */
+    @JSExport public static JSPromise<JSObject> edit(byte[] bytes) {
+        return callAsync(() -> {
+            requireRender();
+            JSONObject command=(JSONObject)new JSONParser().parse(new String(bytes,StandardCharsets.UTF_8));
+            if(!isIncrementalCommand(command)) throw new IllegalArgumentException("Unknown editor command: " + command.get("type"));
+            long startedAt=System.currentTimeMillis();
+            MapSettings historyBefore=session.prepareHistory(command);
+            MapSettings rollback=historyBefore==null ? session.settings.deepCopy() : historyBefore;
+            long copiedAt=System.currentTimeMillis();
+            try {
+                MapSettings settings=session.settings;
+                List<MapText> textChanged=new ArrayList<>();
+                String type=(String)command.get("type");
+                int textIndex=command.get("index") instanceof Number ? ((Number)command.get("index")).intValue() : -1;
+                if(isTextCommand(command) && textIndex>=0 && textIndex<settings.edits.text.size())
+                    textChanged.add(settings.edits.text.get(textIndex).deepCopy());
+                boolean firstRegionPaint=isRegionColorCommand(command) && !settings.drawRegionColors;
+                Set<Integer> changed;
+                if(type.equals("terrain.stroke") || type.equals("terrain.brush"))
+                    changed=applyTerrainCommandToSession(settings,command,session,true);
+                else if(isRepeatedBrushCommand(command))
+                    changed=applyRepeatedBrushCommand(settings,session.mapParts.graph,command,true,borderPadding(session));
+                else changed=applyMapToolCommand(settings,session.mapParts.graph,command,true,borderPadding(session));
+                long appliedAt=System.currentTimeMillis();
+                IntRectangle bounds=null;
+                if(firstRegionPaint) {
+                    EditorSession next=createSession(settings,session.maxDimensions);
+                    next.copyHistoryFrom(session);
+                    session.close(); session=next;
+                    bounds=fullBounds();
+                } else {
+                    MapCreator creator=new MapCreator();
+                    if(isTextCommand(command)) {
+                        if(type.equals("text.add")) textChanged.add(settings.edits.text.get(settings.edits.text.size()-1));
+                        else if(type.equals("text.update") && textIndex>=0 && textIndex<settings.edits.text.size()) textChanged.add(settings.edits.text.get(textIndex));
+                        if(!textChanged.isEmpty()) bounds=creator.incrementalUpdateText(settings,session.mapParts,session.map,textChanged);
+                    } else bounds=creator.incrementalUpdateForCentersAndEdges(settings,session.mapParts,session.map,changed,null,false);
+                    // Coastline smoothing/dashed borders can schedule a second, larger repaint.
+                    if(!creator.centersToRedrawLowPriority.isEmpty())
+                        bounds=union(bounds,creator.incrementalUpdateForCentersAndEdges(settings,session.mapParts,session.map,
+                            new HashSet<>(creator.centersToRedrawLowPriority.keySet()),null,true));
+                }
+                long renderedAt=System.currentTimeMillis();
+                session.commitHistory(historyBefore,command);
+                JSObject response=result(bounds,true,type.startsWith("terrain.") || type.startsWith("region."));
+                editTiming(type,(int)(copiedAt-startedAt),(int)(appliedAt-copiedAt),
+                    (int)(renderedAt-appliedAt),(int)(System.currentTimeMillis()-renderedAt),changed.size());
+                return response;
+            } catch(Exception error) {
+                session.settings=rollback;
+                // Preserve the authoritative project for save/export; a partial frame must not be edited further.
+                renderValid=false;
+                throw error;
+            }
+        });
+    }
+    @JSExport public static JSPromise<JSObject> history(String action) {
+        return callAsync(() -> {
+            requireRender();
+            if(!action.equals("undo") && !action.equals("redo")) throw new IllegalArgumentException("Invalid history action");
+            try {
+                boolean changed=restoreEditorHistory(session,action);
+                return result(changed ? fullBounds() : null,changed,changed);
+            } catch(Exception error) { renderValid=false; throw error; }
+        });
+    }
+    @JSExport public static JSPromise<Uint8Array> currentProject() {
+        return callAsync(() -> { requireSession(); return toJsBytes(session.settings.toJsonString().getBytes(StandardCharsets.UTF_8)); });
+    }
+    @JSExport public static JSPromise<JSObject> query(String operation,byte[] bytes) {
+        return callAsync(() -> {
+            requireRender();
+            JSONObject command=bytes.length==0 ? new JSONObject() : (JSONObject)new JSONParser().parse(new String(bytes,StandardCharsets.UTF_8));
+            String json = switch(operation) {
+                case "topology" -> "{\"ok\":true,\"polygons\":"+topology()+"}";
+                case "region-color" -> regionColorJson(session.settings,session.mapParts.graph,command,true,borderPadding(session));
+                case "text-pick" -> textPickJson(session,command);
+                case "icons" -> iconAssetsJson(session.settings);
+                case "brush-selection" -> brushSelectionJson(selectCentersForBrush(session.mapParts.graph,
+                        readGraphPointScaled(session.settings,command,true,borderPadding(session)),
+                        ((Number)command.get("radius")).doubleValue()*session.settings.resolution),session);
+                case "path-preview" -> pathPreview(command);
+                default -> throw new IllegalArgumentException("Unknown editor query: "+operation);
+            };
+            // Generic Promise values are not automatically converted from Java String to JS string.
+            return parseJson(json);
+        });
+    }
+    @JSBody(params={"type","snapshotMs","commandMs","renderMs","responseMs","centers"},script="console.debug('[nortantis-teavm-java] edit:timing', {type:type,snapshotMs:snapshotMs,commandMs:commandMs,renderMs:renderMs,responseMs:responseMs,centers:centers});")
+    private static native void editTiming(String type,int snapshotMs,int commandMs,int renderMs,int responseMs,int centers);
+    @JSBody(params="json",script="return JSON.parse(json);")
+    private static native JSObject parseJson(String json);
+    @JSBody(params="bytes",script="return new Uint8Array(bytes);")
+    private static native Uint8Array toJsBytes(byte[] bytes);
+    private static String pathPreview(JSONObject command) {
+        List<Point> line=readLineGraphPoints(session.settings,command,true,borderPadding(session));
+        String type=command.get("type") instanceof String ? (String)command.get("type") : "";
+        if(type.equals("region.islands.lasso")) {
+            List<Point> closed=closePolygon(line);
+            return pathPreviewJson(closed,selectLandComponentsFullyInsideLasso(session.settings,session.mapParts.graph,closed),session);
+        }
+        double spacing=averageNeighborDistance(session.mapParts.graph);
+        double radius=command.get("radius") instanceof Number ? ((Number)command.get("radius")).doubleValue()*session.settings.resolution : Math.max(8.0,spacing*0.5);
+        if(type.startsWith("region.boundary")) {
+            SnappedBoundary snapped=snapBoundaryToRegionEdges(session.settings,session.mapParts.graph,line,radius);
+            if(snapped!=null && !snapped.points().isEmpty()) line=snapped.points();
+        } else if(type.startsWith("river.")) {
+            SnappedPath snapped=snapLineToGraphEdges(session.mapParts.graph,line,radius);
+            if(snapped!=null && !snapped.points().isEmpty()) line=snapped.points();
+        }
+        return pathPreviewJson(line,centersNearBoundaryLine(session.settings,session.mapParts.graph,line,Math.max(radius,spacing*0.65)),session);
+    }
+    @JSExport public static JSPromise<JSObject> iconPreview(String type,String group,String name) {
+        return callAsync(() -> {
+            requireSession();
+            ImageAndMasks icon=ImageCache.getInstance(session.settings.artPack,session.settings.customImagesPath).getIconsByNameForGroup(IconType.valueOf(type),group).get(name);
+            if(icon==null) throw new IllegalArgumentException("Missing icon");
+            double scale=Math.min(96.0/icon.image.getWidth(),96.0/icon.image.getHeight());
+            try(Image scaled=icon.image.scale(org.imgscalr.Scalr.Method.QUALITY,Math.max(1,(int)Math.round(icon.image.getWidth()*scale)),Math.max(1,(int)Math.round(icon.image.getHeight()*scale)))) {
+                return frame(((WasmImage)scaled).rgba(new IntRectangle(0,0,scaled.getWidth(),scaled.getHeight())),0,0,scaled.getWidth(),scaled.getHeight(),"{}",null,false);
+            }
+        });
+    }
+    private static String topology() {
+        StringBuilder json=new StringBuilder();
+        appendPolygonsJson(json,new HashSet<>(session.mapParts.graph.centers),session,true);
+        return json.toString();
+    }
+    private static String metadata() {
+        return sessionMetadataJson(session);
+    }
+    private static JSObject result(IntRectangle bounds,boolean changed,boolean includeTopology) {
+        IntRectangle clipped=bounds==null ? null : bounds.findIntersection(fullBounds());
+        if(clipped!=null && clipped.isEmpty()) clipped=null;
+        Uint8ClampedArray rgba=clipped==null ? null : ((WasmImage)session.map).rgba(clipped);
+        return frame(rgba,clipped==null ? 0 : clipped.x,clipped==null ? 0 : clipped.y,clipped==null ? 0 : clipped.width,
+            clipped==null ? 0 : clipped.height,metadata(),includeTopology ? topology() : null,changed);
+    }
+    @JSBody(params={"rgba","x","y","width","height","metadata","topology","changed"},script="return {handled:true,ok:true,rgba:rgba,x:x,y:y,width:width,height:height,metadata:JSON.parse(metadata),polygons:topology===null?null:JSON.parse(topology),changed:changed};")
+    private static native JSObject frame(Uint8ClampedArray rgba,int x,int y,int width,int height,String metadata,String topology,boolean changed);
 }

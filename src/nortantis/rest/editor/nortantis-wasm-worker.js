@@ -3,130 +3,114 @@
 const LOG_PREFIX = '[nortantis-teavm-worker]';
 const RUNTIME_URL = '/editor/wasm/nortantis-editor.wasm-runtime.js';
 const WASM_URL = '/editor/wasm/nortantis-editor.wasm';
-
 let runtimePromise;
-let capabilities = null;
-let topologyReady = false;
-let projectDirty = false;
+let resourcesPromise;
+let capabilities;
+let sessionId = null;
+const operationQueue = [];
+const previewQueue = [];
+let processing = false;
 
-function log(event, details = {}) {
-	console.debug(`${LOG_PREFIX} ${event}`, details);
-}
-
+function log(event, details = {}) { console.debug(`${LOG_PREFIX} ${event}`, details); }
 function errorText(error) {
-	if (error instanceof Error) return error.stack || error.message;
-	return String(error);
+    if (!(error instanceof Error)) return String(error);
+    // TeaVM exposes the Java message through a getter; Firefox's native stack can omit it.
+    const message = `${error.name}: ${error.message}`;
+    return error.stack ? `${message}\n${error.stack}` : message;
 }
-
 async function runtime() {
-	if (!runtimePromise) {
-		runtimePromise = (async () => {
-			const startedAt = performance.now();
-			log('runtime:load:start', { runtimeUrl: RUNTIME_URL, wasmUrl: WASM_URL });
-			importScripts(RUNTIME_URL);
-			if (!globalThis.TeaVM?.wasmGC?.load) {
-				throw new Error('TeaVM Wasm GC runtime loader was not registered');
-			}
-			const instance = await globalThis.TeaVM.wasmGC.load(WASM_URL);
-			if (typeof instance.exports.main === 'function') instance.exports.main([]);
-			capabilities = JSON.parse(instance.exports.probe());
-			log('runtime:load:success', {
-				durationMs: Math.round(performance.now() - startedAt),
-				capabilities
-			});
-			return instance;
-		})().catch((error) => {
-			log('runtime:load:error', { error: errorText(error) });
-			throw error;
-		});
-	}
-	return runtimePromise;
+    if (!runtimePromise) runtimePromise = (async () => {
+        if (typeof OffscreenCanvas !== 'function') throw new Error('OffscreenCanvas is required');
+        importScripts(RUNTIME_URL);
+        const instance = await TeaVM.wasmGC.load(WASM_URL, {stackDeobfuscator: {enabled: true}});
+        instance.exports.main([]);
+        capabilities = JSON.parse(instance.exports.probe());
+        log('runtime:ready', capabilities);
+        return instance;
+    })();
+    return runtimePromise;
 }
-
+async function resources(java) {
+    if (!resourcesPromise) resourcesPromise = (async () => {
+        const response = await fetch('/editor/assets/manifest.txt');
+        if (!response.ok) throw new Error(`Asset manifest: HTTP ${response.status}`);
+        const manifest = await response.text();
+        java.installResource('assets/manifest.txt', new TextEncoder().encode(manifest));
+        const paths = manifest.split(/\r?\n/).map(line => line.split('\t')).filter(parts => parts[1] === 'F').map(parts => parts[0]);
+        let next = 0;
+        // Bounded downloads at project initialization; editing only reads the installed assets.
+        await Promise.all(Array.from({length: Math.min(6, paths.length)}, async () => {
+            while (next < paths.length) {
+                const path = paths[next++];
+                if (!path.startsWith('assets/') || path.split('/').some(part => part === '..' || part === '.') || path.includes('\\'))
+                    throw new Error('Invalid asset path');
+                const asset = await fetch('/editor/' + path.split('/').map(encodeURIComponent).join('/'));
+                if (!asset.ok) throw new Error(`Asset ${path}: HTTP ${asset.status}`);
+                java.installResource(path, new Uint8Array(await asset.arrayBuffer()));
+            }
+        }));
+        java.initializeResources();
+        log('assets:ready', {count: paths.length});
+    })().catch(error => { resourcesPromise = null; throw error; });
+    return resourcesPromise;
+}
 function transferableCopy(bytes) {
-	if (bytes == null) return new ArrayBuffer(0);
-	if (bytes instanceof ArrayBuffer) return bytes.slice(0);
-	if (ArrayBuffer.isView(bytes)) {
-		return new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength).slice().buffer;
-	}
-	throw new Error(`Unexpected TeaVM byte array value: ${Object.prototype.toString.call(bytes)}`);
+    if (bytes instanceof ArrayBuffer) return bytes.slice(0);
+    if (ArrayBuffer.isView(bytes)) return new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength).slice().buffer;
+    throw new Error('Unexpected Wasm byte buffer');
 }
-
 async function handle(op, payload) {
-	const teavm = await runtime();
-	if (op === 'init') return { capabilities };
-	if (op === 'openProject') {
-		const bytes = new Uint8Array(payload.projectBytes);
-		teavm.exports.openProject(bytes);
-		topologyReady = false;
-		projectDirty = false;
-		return { handled: true, projectBytes: bytes.byteLength };
-	}
-	if (op === 'installTopology') {
-		const bytes = new Uint8Array(payload.topologyBytes);
-		teavm.exports.installTopology(bytes);
-		topologyReady = true;
-		return { handled: true, topologyBytes: bytes.byteLength };
-	}
-	if (op === 'currentProject') {
-		if (projectDirty) {
-			return { handled: false, fallback: 'server-project-after-local-edit' };
-		}
-		const buffer = transferableCopy(teavm.exports.currentProject());
-		return { handled: true, projectBytes: buffer };
-	}
-	if (op === 'editTerrain') {
-		if (!capabilities?.terrainStroke) {
-			return { handled: false, fallback: 'terrain-wasm-export-unavailable' };
-		}
-		if (!topologyReady) {
-			return { handled: false, fallback: 'terrain-topology-not-ready' };
-		}
-		const bytes = new Uint8Array(payload.commandBytes);
-		const deltaBytes = transferableCopy(teavm.exports.editTerrain(bytes));
-		projectDirty = true;
-		return { handled: true, deltaBytes };
-	}
-	if (op === 'commitTerrain') {
-		teavm.exports.commitTerrainEdit();
-		return { handled: true };
-	}
-	if (op === 'rollbackTerrain') {
-		teavm.exports.rollbackTerrainEdit();
-		return { handled: true };
-	}
-	if (op === 'edit') {
-		return { handled: false, fallback: 'edit-operation-not-migrated' };
-	}
-	if (op === 'generate') {
-		if (!capabilities?.generate) {
-			return { handled: false, fallback: 'java-generation-export-not-migrated' };
-		}
-		if (!capabilities?.render) {
-			return { handled: false, fallback: 'browser-image-backend-not-ready' };
-		}
-		return { handled: false, fallback: 'generate-render-export-not-wired' };
-	}
-	throw new Error(`Unknown Wasm worker operation: ${op}`);
+    const {exports: java} = await runtime();
+    if (op === 'init') {
+        // Initialization starts when the editor mounts, overlapping the server's initial render.
+        await resources(java);
+        return {capabilities};
+    }
+    if (op === 'openProject') {
+        sessionId = null;
+        await resources(java);
+        const result = await java.openProject(new Uint8Array(payload.projectBytes), payload.previewMaxDimension || 1024);
+        sessionId = payload.sessionId;
+        return result;
+    }
+    if (!sessionId || payload.sessionId !== sessionId) throw new Error('Editor session changed');
+    if (op === 'currentProject') return {handled:true, projectBytes:transferableCopy(await java.currentProject())};
+    if (op === 'edit') return await java.edit(new Uint8Array(payload.commandBytes));
+    if (op === 'history') return await java.history(payload.action);
+    if (op === 'query') return await java.query(payload.operation, new Uint8Array(payload.commandBytes || new ArrayBuffer(0)));
+    if (op === 'iconPreview') return await java.iconPreview(payload.type, payload.group, payload.name);
+    throw new Error(`Unknown Wasm worker operation: ${op}`);
 }
-
-self.onmessage = async (event) => {
-	const { id, op, payload = {} } = event.data || {};
-	if (!id || !op) return;
-	const startedAt = performance.now();
-	try {
-		const result = await handle(op, payload);
-		const response = { id, ok: true, result };
-		const transfer = [];
-		if (result?.projectBytes instanceof ArrayBuffer) transfer.push(result.projectBytes);
-		if (result?.deltaBytes instanceof ArrayBuffer) transfer.push(result.deltaBytes);
-		self.postMessage(response, transfer);
-		log('request:success', { op, handled: result?.handled, durationMs: Math.round(performance.now() - startedAt) });
-	} catch (error) {
-		const message = errorText(error);
-		self.postMessage({ id, ok: false, error: message });
-		log('request:error', { op, durationMs: Math.round(performance.now() - startedAt), error: message });
-	}
+self.onmessage = event => {
+    const {id, op, payload = {}} = event.data || {};
+    if (!id || !op) return;
+    (op === 'iconPreview' ? previewQueue : operationQueue).push({id, op, payload});
+    void processQueue();
 };
 
-void runtime();
+async function processQueue() {
+    if (processing) return;
+    processing = true;
+    // Async decoding yields. Never enter Java concurrently; thumbnails yield to editor operations.
+    while (operationQueue.length || previewQueue.length) {
+        const {id, op, payload} = operationQueue.shift() || previewQueue.shift();
+        const startedAt = performance.now();
+        try {
+            const result = await handle(op, payload);
+            const transfer = [];
+            if (result.rgba && ArrayBuffer.isView(result.rgba)) {
+                result.rgba = transferableCopy(result.rgba);
+                transfer.push(result.rgba);
+            }
+            if (result.projectBytes instanceof ArrayBuffer) transfer.push(result.projectBytes);
+            self.postMessage({id, ok:true, result}, transfer);
+            log('request:success', {op, durationMs:Math.round(performance.now()-startedAt)});
+        } catch (error) {
+            self.postMessage({id, ok:false, error:errorText(error)});
+            log('request:error', {op, error:errorText(error)});
+        }
+        // Receive newly posted edits before choosing the next thumbnail.
+        await new Promise(resolve => setTimeout(resolve, 0));
+    }
+    processing = false;
+}

@@ -9,6 +9,19 @@ public final class WasmFont extends Font
 	private final FontStyle style;
 	private final float size;
 
+	@Override
+	public boolean equals(Object other)
+	{
+		return other instanceof WasmFont font && name.equals(font.name)
+				&& style == font.style && Float.compare(size, font.size) == 0;
+	}
+
+	@Override
+	public int hashCode()
+	{
+		return java.util.Objects.hash(name, style, size);
+	}
+
 	public WasmFont(String name, FontStyle style, float size)
 	{
 		this.name = name == null || name.isBlank() ? "Serif" : name;

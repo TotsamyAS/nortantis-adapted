@@ -55,8 +55,7 @@
 		requestCounter: 0,
 		sessionId: null,
 		synced: false,
-		openPromise: null,
-		topologyPromise: null
+		openPromise: null
 	};
 
 	const state = {
@@ -395,7 +394,7 @@
 		}
 		if (hueControl) {
 			hueControl.setAttribute('aria-valuenow', String(Math.round(hue)));
-			hueControl.setAttribute('aria-valuetext', `${Math.round(hue)}°`);
+			hueControl.setAttribute('aria-valuetext', `${Math.round(hue)}В°`);
 		}
 		if (hueIndicator) hueIndicator.style.left = `${(hue / 360) * 100}%`;
 	}
@@ -605,7 +604,7 @@
 		const style = textStyleFor(type);
 		const family = String(style.fontName || style.fontFamily || 'Serif');
 		const size = Number(style.size);
-		return Number.isFinite(size) ? `${family} · ${Math.round(size)}` : family;
+		return Number.isFinite(size) ? `${family} В· ${Math.round(size)}` : family;
 	}
 
 	function textTypeDropdownIsOpen() {
@@ -740,7 +739,7 @@
 			const check = document.createElement('span');
 			check.className = 'text-style-option-check';
 			check.setAttribute('aria-hidden', 'true');
-			check.textContent = '✓';
+			check.textContent = 'вњ“';
 			button.append(copy, check);
 			button.onclick = () => {
 				setTextTypeValue(value, { notify: true });
@@ -860,14 +859,15 @@
 		renderHistoryControls();
 		renderViewControls();
 		const hasActiveProject = Boolean(state.sessionId);
-		byId('saveProject').disabled = !hasActiveProject || host.saving;
+		const hasEditorSession = wasmSessionReady();
+		byId('saveProject').disabled = !hasEditorSession || host.saving;
 		document.querySelectorAll('[data-tool-button]').forEach((button) => {
-			button.disabled = !hasActiveProject && !ALWAYS_AVAILABLE_TOOLS.has(button.dataset.toolButton);
+			button.disabled = !hasEditorSession && !ALWAYS_AVAILABLE_TOOLS.has(button.dataset.toolButton);
 		});
 		if (!hasActiveProject && !ALWAYS_AVAILABLE_TOOLS.has(state.activeTool)) setTool('projects');
 		const exportButton = byId('exportProject');
 		const exportBusy = state.exportPreparing || host.exporting;
-		exportButton.disabled = !state.sessionId || exportBusy;
+		exportButton.disabled = !hasEditorSession || exportBusy;
 		exportButton.classList.toggle('loading', exportBusy);
 		exportButton.setAttribute('aria-busy', String(exportBusy));
 		const storage = host.storage;
@@ -1032,103 +1032,7 @@
 		return btoa(result);
 	}
 
-	function encodeWasmTopologyRecords(polygons, magic, requireContiguous) {
-		const records = [...(polygons || [])].sort((left, right) => left.index - right.index);
-		if (!records.length) throw new Error('Nortantis topology is empty');
-		if (requireContiguous && records.some((polygon, index) => polygon.index !== index))
-			throw new Error('Nortantis topology indices must be contiguous for the Wasm runtime');
-		let byteLength = 8;
-		for (const polygon of records)
-			byteLength += 33 + polygon.points.length * 16 + polygon.neighbors.length * 4;
-		const buffer = new ArrayBuffer(byteLength);
-		const view = new DataView(buffer);
-		let offset = 0;
-		view.setUint32(offset, magic, true);
-		offset += 4;
-		view.setInt32(offset, records.length, true);
-		offset += 4;
-		for (const polygon of records) {
-			view.setInt32(offset, polygon.index, true);
-			offset += 4;
-			view.setFloat64(offset, polygon.center[0], true);
-			offset += 8;
-			view.setFloat64(offset, polygon.center[1], true);
-			offset += 8;
-			view.setUint8(offset, (polygon.isWater ? 1 : 0) | (polygon.isLake ? 2 : 0));
-			offset += 1;
-			view.setInt32(offset, polygon.regionId == null ? -2147483648 : polygon.regionId, true);
-			offset += 4;
-			view.setInt32(offset, polygon.points.length, true);
-			offset += 4;
-			view.setInt32(offset, polygon.neighbors.length, true);
-			offset += 4;
-			for (const [x, y] of polygon.points) {
-				view.setFloat64(offset, x, true);
-				offset += 8;
-				view.setFloat64(offset, y, true);
-				offset += 8;
-			}
-			for (const neighbor of polygon.neighbors) {
-				view.setInt32(offset, neighbor, true);
-				offset += 4;
-			}
-		}
-		return buffer;
-	}
 
-	function encodeWasmTopology(topology) {
-		return encodeWasmTopologyRecords(topology?.polygons, 0x3150544e, true);
-	}
-
-
-	function encodeTerrainCommand(command) {
-		const points = Array.isArray(command?.points) ? command.points : [];
-		const buffer = new ArrayBuffer(17 + points.length * 16);
-		const view = new DataView(buffer);
-		let offset = 0;
-		view.setUint32(offset, 0x3143544e, true);
-		offset += 4;
-		view.setUint8(offset, command.mode === 'land' ? 0 : 1);
-		offset += 1;
-		view.setFloat64(offset, Number(command.radius), true);
-		offset += 8;
-		view.setInt32(offset, points.length, true);
-		offset += 4;
-		for (const point of points) {
-			view.setFloat64(offset, Number(point?.[0]), true);
-			offset += 8;
-			view.setFloat64(offset, Number(point?.[1]), true);
-			offset += 8;
-		}
-		return buffer;
-	}
-
-	function applyTerrainDeltaToTopology(deltaBytes) {
-		if (!(deltaBytes instanceof ArrayBuffer) || !state.topology) return 0;
-		const view = new DataView(deltaBytes);
-		if (view.byteLength < 8 || view.getUint32(0, true) !== 0x3144544e)
-			throw new Error('Invalid Nortantis terrain delta');
-		const count = view.getInt32(4, true);
-		if (count < 0 || view.byteLength !== 8 + count * 9)
-			throw new Error('Invalid Nortantis terrain delta length');
-		let offset = 8;
-		let applied = 0;
-		for (let index = 0; index < count; index += 1) {
-			const centerId = view.getInt32(offset, true);
-			offset += 4;
-			const flags = view.getUint8(offset);
-			offset += 1;
-			const region = view.getInt32(offset, true);
-			offset += 4;
-			const polygon = state.topology.byId.get(centerId);
-			if (!polygon) continue;
-			polygon.isWater = Boolean(flags & 1);
-			polygon.isLake = Boolean(flags & 2);
-			polygon.regionId = region === -2147483648 ? null : region;
-			applied += 1;
-		}
-		return applied;
-	}
 
 	function initWasmRuntime() {
 		if (wasmRuntime.ready) return wasmRuntime.ready;
@@ -1145,6 +1049,7 @@
 			};
 			worker.onerror = (event) => {
 				wasmRuntime.synced = false;
+				renderHostState();
 				const error = new Error(event.message || 'TeaVM Worker failed');
 				for (const pending of wasmRuntime.requests.values()) pending.reject(error);
 				wasmRuntime.requests.clear();
@@ -1174,115 +1079,96 @@
 		return new Promise((resolve, reject) => {
 			const id = `wasm-${++wasmRuntime.requestCounter}`;
 			wasmRuntime.requests.set(id, { resolve, reject });
-			wasmRuntime.worker.postMessage({ id, op, payload }, transfer);
+			wasmRuntime.worker.postMessage({ id, op, payload: { sessionId: state.sessionId, ...payload } }, transfer);
 		});
 	}
 
-	async function wasmOpenProject(projectId, projectBase64) {
-		wasmRuntime.topologyPromise = null;
-		try {
-			const bytes = base64ToBytes(projectBase64);
-			const projectBytes = bytes.byteLength;
-			const buffer = bytes.buffer;
-			const result = await wasmRequest('openProject', { projectBytes: buffer }, [buffer]);
-			if (state.sessionId !== projectId) {
-				wasmLog('project:open:stale', { projectId, activeSessionId: state.sessionId });
-				return false;
-			}
-			wasmRuntime.sessionId = projectId;
-			wasmRuntime.synced = Boolean(result?.handled);
-			wasmLog('project:open', { projectId, handled: result?.handled, projectBytes });
-			return wasmRuntime.synced;
-		} catch (error) {
-			wasmRuntime.synced = false;
-			wasmLog('project:open:fallback', { projectId, error: String(error) });
-			return false;
-		}
-	}
+	async function wasmOpenProject(projectId, projectBase64, previewMaxDimension = 1024) {
+        wasmRuntime.synced = false;
+        renderHostState();
+        const bytes = base64ToBytes(projectBase64);
+        const result = await wasmRequest('openProject', {sessionId:projectId, projectBytes:bytes.buffer, previewMaxDimension}, [bytes.buffer]);
+        if (state.sessionId !== projectId) return false;
+        if (!result?.handled) throw new Error('Wasm editor did not open the project');
+        await applyWasmFrame(result, projectId);
+        if (state.sessionId !== projectId) return false;
+        wasmRuntime.sessionId = projectId;
+        wasmRuntime.synced = true;
+        renderHostState();
+        return true;
+    }
 
-	async function wasmInstallTopology(sessionId, topology) {
-		try {
-			if (wasmRuntime.openPromise) await wasmRuntime.openPromise;
-			if (!wasmRuntime.synced || wasmRuntime.sessionId !== sessionId || state.sessionId !== sessionId)
-				return false;
-			const topologyBytes = encodeWasmTopology(topology);
-			const byteLength = topologyBytes.byteLength;
-			const result = await wasmRequest('installTopology', { topologyBytes }, [topologyBytes]);
-			wasmLog('topology:install', { sessionId, handled: result?.handled, topologyBytes: byteLength });
-			return Boolean(result?.handled);
-		} catch (error) {
-			wasmRuntime.synced = false;
-			wasmLog('topology:install:fallback', { sessionId, error: String(error) });
-			return false;
-		}
-	}
+    async function initializeClientSession(sessionId, previewMaxDimension = 1024) {
+        // One canonical project snapshot after server load/generation. No edit requests follow it.
+        const snapshot = await postJson('/api/editor/session/project', {sessionId});
+        if (state.sessionId !== sessionId) return false;
+        wasmRuntime.openPromise = wasmOpenProject(sessionId, snapshot.projectBase64, previewMaxDimension);
+        return await wasmRuntime.openPromise;
+    }
 
-	async function wasmCurrentProject(sessionId) {
-		if (!wasmRuntime.synced || wasmRuntime.sessionId !== sessionId) return null;
-		try {
-			const result = await wasmRequest('currentProject');
-			if (!result?.handled || !(result.projectBytes instanceof ArrayBuffer)) return null;
-			return bytesToBase64(new Uint8Array(result.projectBytes));
-		} catch (error) {
-			wasmRuntime.synced = false;
-			wasmLog('project:serialize:fallback', { sessionId, error: String(error) });
-			return null;
-		}
-	}
+    function wasmSessionReady() {
+        return Boolean(state.sessionId && wasmRuntime.synced && wasmRuntime.sessionId === state.sessionId);
+    }
 
-	async function wasmTryOperation(op, payload, sessionId) {
-		try {
-			if (!wasmRuntime.synced || wasmRuntime.sessionId !== sessionId)
-				return { handled: false, fallback: 'wasm-project-not-synced' };
-			let workerOp = op;
-			let commandBytes;
-			if (op === 'edit' && payload?.type === 'terrain.stroke') {
-				if (!wasmRuntime.capabilities?.terrainStroke)
-					return { handled: false, fallback: 'terrain-wasm-capability-disabled' };
-				if (wasmRuntime.topologyPromise) await wasmRuntime.topologyPromise;
-				if (!wasmRuntime.synced || wasmRuntime.sessionId !== sessionId)
-					return { handled: false, fallback: 'terrain-topology-install-failed' };
-				workerOp = 'editTerrain';
-				commandBytes = encodeTerrainCommand(payload);
-			} else {
-				const encoded = new TextEncoder().encode(JSON.stringify(payload));
-				commandBytes = encoded.buffer;
-			}
-			const result = await wasmRequest(workerOp, { sessionId, commandBytes }, [commandBytes]);
-			wasmLog(`${op}:dispatch`, { sessionId, workerOp, handled: result?.handled, fallback: result?.fallback });
-			return result;
-		} catch (error) {
-			wasmLog(`${op}:fallback`, { sessionId, error: String(error) });
-			return null;
-		}
-	}
+    async function requireWasmSession(sessionId) {
+        if (wasmRuntime.openPromise) await wasmRuntime.openPromise;
+        if (!wasmRuntime.synced || wasmRuntime.sessionId !== sessionId || state.sessionId !== sessionId)
+            throw new Error('Wasm editor is not ready for this project');
+    }
 
-	async function wasmFinishTerrainTransaction(commit) {
-		try {
-			await wasmRequest(commit ? 'commitTerrain' : 'rollbackTerrain');
-		} catch (error) {
-			wasmRuntime.synced = false;
-			wasmLog(commit ? 'terrain:commit:error' : 'terrain:rollback:error', { error: String(error) });
-		}
-	}
+    async function wasmCurrentProject(sessionId) {
+        await requireWasmSession(sessionId);
+        const result = await wasmRequest('currentProject', {sessionId});
+        if (!result?.handled || !(result.projectBytes instanceof ArrayBuffer)) throw new Error('Wasm project serialization failed');
+        return bytesToBase64(new Uint8Array(result.projectBytes));
+    }
 
-	async function postTerrainDelta(sessionId, historyGroup, deltaBytes) {
-		const headers = {
-			'Content-Type': 'application/octet-stream',
-			'X-Nortantis-Session-Id': sessionId
-		};
-		if (historyGroup) headers['X-Nortantis-History-Group'] = historyGroup;
-		const response = await fetch('/api/editor/session/terrain-delta', {
-			method: 'POST',
-			headers,
-			body: deltaBytes
-		});
-		const json = await response.json().catch(() => null);
-		if (!response.ok || !json?.ok) throw new Error(json?.error || `HTTP ${response.status}`);
-		return json;
-	}
+    async function applyWasmFrame(result, sessionId) {
+        await previewPatchQueue;
+        if (sessionId !== state.sessionId) return;
+        const previousLogging = state.metadata?.logging;
+        if (result.metadata) setSessionMetadata({...result.metadata, logging:previousLogging});
+        const width = Number(state.metadata?.previewWidth);
+        const height = Number(state.metadata?.previewHeight);
+        if (width > 0 && height > 0 && (map.width !== width || map.height !== height)) {
+            map.width = width; map.height = height;
+            mapSurface.style.width = `${width}px`; mapSurface.style.height = `${height}px`;
+            overlay.setAttribute('width', String(width)); overlay.setAttribute('height', String(height));
+            overlay.setAttribute('viewBox', `0 0 ${width} ${height}`);
+            resizeOptimisticMap();
+        }
+        if (result.rgba instanceof ArrayBuffer && result.width > 0 && result.height > 0) {
+            const pixels = new Uint8ClampedArray(result.rgba);
+            if (pixels.length !== result.width * result.height * 4) throw new Error('Invalid Wasm frame dimensions');
+            map.getContext('2d').putImageData(new ImageData(pixels, result.width, result.height), result.x, result.y);
+        }
+        if (Array.isArray(result.polygons)) {
+            topologyRequestVersion += 1;
+            state.topologyLoading = false;
+            state.topology = buildTopology(result.polygons);
+            state.topologySessionId = sessionId;
+        }
+        if (!state.hasFit) fit(); else applyTransform();
+        renderOverlay();
+    }
 
 	async function postJson(url, body) {
+        const localQueries = {
+            '/api/editor/session/topology':'topology',
+            '/api/editor/session/brush-selection':'brush-selection',
+            '/api/editor/session/path-preview':'path-preview',
+            '/api/editor/session/region-color':'region-color',
+            '/api/editor/session/text-pick':'text-pick',
+            '/api/editor/assets/icons':'icons'
+        };
+        if (localQueries[url]) {
+            const sessionId = body.sessionId;
+            await requireWasmSession(sessionId);
+            const commandBytes = new TextEncoder().encode(JSON.stringify(body.command || {})).buffer;
+            const result = await wasmRequest('query', {sessionId, operation:localQueries[url], commandBytes}, [commandBytes]);
+            if (!result?.ok) throw new Error(result?.error || 'Wasm query failed');
+            return result;
+        }
 		const response = await fetch(url, {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
@@ -1392,36 +1278,6 @@
 			})
 			.catch((error) => {
 				clientLog('PATCH_PIPELINE_LOGGING', 'full-preview:error', { error: String(error) });
-			});
-		return previewPatchQueue;
-	}
-
-	function applyPreviewPatch(base64, bounds) {
-		if (!base64 || !bounds || !map.width || !map.height) return Promise.resolve();
-		const version = state.previewVersion;
-		const queuedAt = performance.now();
-		previewPatchQueue = previewPatchQueue
-			.catch((error) => {
-				clientLog('PATCH_PIPELINE_LOGGING', 'patch:queue-recovered', { error: String(error) });
-			})
-			.then(async () => {
-				const decodeStartedAt = performance.now();
-				const image = await decodeBase64Image(base64);
-				const decodedAt = performance.now();
-				if (version === state.previewVersion) {
-					map.getContext('2d')?.drawImage(image, Number(bounds.x), Number(bounds.y));
-				}
-				image.close?.();
-				clientLog('PATCH_PIPELINE_LOGGING', 'patch:applied', {
-					queueMs: Math.round(decodeStartedAt - queuedAt),
-					decodeMs: Math.round(decodedAt - decodeStartedAt),
-					applyMs: Math.round(performance.now() - decodedAt),
-					base64Length: base64.length,
-					bounds
-				});
-			})
-			.catch((error) => {
-				clientLog('PATCH_PIPELINE_LOGGING', 'patch:error', { error: String(error), bounds });
 			});
 		return previewPatchQueue;
 	}
@@ -1621,37 +1477,6 @@
 			cellSize
 		});
 		return { polygons: normalized, byId, grid, cellSize, keyFor };
-	}
-
-	async function loadTopology(sessionId = state.sessionId) {
-		if (!sessionId || state.topologyLoading) return;
-		const version = ++topologyRequestVersion;
-		state.topologyLoading = true;
-		const startedAt = performance.now();
-		clientLog('TOPOLOGY_LOGGING', 'request:start', { sessionId });
-		try {
-			const json = await postJson('/api/editor/session/topology', { sessionId });
-			if (version !== topologyRequestVersion || sessionId !== state.sessionId) return;
-			if (json.metadata) setSessionMetadata(json.metadata);
-			state.topology = buildTopology(Array.isArray(json.polygons) ? json.polygons : []);
-			state.topologySessionId = sessionId;
-			wasmRuntime.topologyPromise = wasmInstallTopology(sessionId, state.topology);
-			clientLog('TOPOLOGY_LOGGING', 'request:success', {
-				durationMs: Math.round(performance.now() - startedAt),
-				polygonCount: state.topology.polygons.length
-			});
-			if (state.cursorPoint) updateBrushFeedback(state.cursorPoint);
-		} catch (error) {
-			if (version !== topologyRequestVersion || sessionId !== state.sessionId) return;
-			state.topology = null;
-			state.topologySessionId = null;
-			clientLog('TOPOLOGY_LOGGING', 'request:error', {
-				durationMs: Math.round(performance.now() - startedAt),
-				error: String(error)
-			});
-		} finally {
-			if (version === topologyRequestVersion) state.topologyLoading = false;
-		}
 	}
 
 	function topologyReady() {
@@ -1931,8 +1756,8 @@
 			return;
 		}
 
-		// Preserve the pre-TeaVM brush ghost exactly: terrain uses the canonical JVM
-		// selection (including noisy-edge outlines), while icon brushes can use the
+		// Terrain uses the canonical Java selection in the Worker
+		// (including noisy-edge outlines), while icon brushes can use the
 		// already-loaded client topology. The removed behaviour is only the filled
 		// optimistic land/water paint shown after pointer-down.
 		if (state.activeTool !== 'terrain' && topologyReady()) {
@@ -2085,7 +1910,8 @@
 			});
 		};
 		try {
-			wasmRuntime.openPromise = wasmOpenProject(state.sessionId, data.projectBase64);
+			wasmRuntime.synced = false;
+			wasmRuntime.openPromise = null;
 			const response = await fetch('/api/editor/session/open-stream', {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
@@ -2109,17 +1935,19 @@
 					setSessionMetadata(result.metadata);
 					previewReady = setPreview(result.previewBase64, true, () => {
 						publishProjectThumbnail(false);
-						void loadTopology(state.sessionId);
+
 					});
 					setStatus(label('ready'));
 				}
 				if (event === 'done') {
-					finishLoading();
 					return false;
 				}
 				if (event === 'error') throw new Error('projectOpenFailed');
 				return true;
 			});
+            await previewReady;
+            if (workspaceRequestId === state.workspaceRequestId)
+                await initializeClientSession(state.sessionId, Math.max(state.metadata?.previewWidth || 1024, state.metadata?.previewHeight || 1024));
 		} catch {
 			if (workspaceRequestId === state.workspaceRequestId) setStatus(label('genericError'));
 		} finally {
@@ -2128,20 +1956,10 @@
 	}
 
 	async function currentProject(currentOperationId, sessionId = state.sessionId) {
-		if (!sessionId) throw new Error('Missing editor session');
-		await whenEditorIdle();
-		if (state.sessionId !== sessionId) throw new Error('Editor session changed');
-		const localProject = await wasmCurrentProject(sessionId);
-		if (localProject) {
-			wasmLog('project:serialize:local', { sessionId, operationId: currentOperationId });
-			return localProject;
-		}
-		const json = await postJson('/api/editor/session/project', {
-			sessionId,
-			operationId: currentOperationId
-		});
-		return json.projectBase64;
-	}
+        if (!sessionId) throw new Error('Missing editor session');
+        await whenEditorIdle();
+        return await wasmCurrentProject(sessionId);
+    }
 
 	async function saveProject() {
 		if (!state.sessionId) return;
@@ -2274,7 +2092,7 @@
 		const undo = byId('undoEdit');
 		const redo = byId('redoEdit');
 		if (!undo || !redo) return;
-		const hasSession = Boolean(state.sessionId);
+		const hasSession = wasmSessionReady();
 		undo.disabled = !hasSession || !state.canUndo;
 		redo.disabled = !hasSession || !state.canRedo;
 		undo.setAttribute('aria-busy', String(state.editPending));
@@ -2286,7 +2104,7 @@
 		payload,
 		{ coalesce = false, optimisticCommit = null } = {}
 	) {
-		if (!state.sessionId) return Promise.resolve(null);
+		if (!wasmSessionReady()) return Promise.resolve(null);
 		const sessionId = state.sessionId;
 		return new Promise((resolve) => {
 			if (coalesce && kind === 'edit') {
@@ -2316,110 +2134,44 @@
 	}
 
 	async function processEditorOperations() {
-		if (state.editPending) return;
-		const item = state.operationQueue.shift();
-		if (!item) {
-			notifyEditorIdle();
-			renderHistoryControls();
-			return;
-		}
-
-		state.editPending = true;
-		renderHistoryControls();
-		let result = null;
-		let succeeded = false;
-		let localTerrainPending = false;
-		try {
-			if (item.kind === 'edit') {
-				const localResult = await wasmTryOperation('edit', item.payload, item.sessionId);
-				const requestStartedAt = performance.now();
-				if (localResult?.handled && localResult.deltaBytes instanceof ArrayBuffer) {
-					localTerrainPending = true;
-					result = await postTerrainDelta(
-						item.sessionId,
-						item.payload.historyGroup,
-						localResult.deltaBytes
-					);
-					const topologyUpdates = applyTerrainDeltaToTopology(localResult.deltaBytes);
-					await wasmFinishTerrainTransaction(true);
-					localTerrainPending = false;
-					wasmLog('terrain:local-committed', {
-						sessionId: item.sessionId,
-						deltaBytes: localResult.deltaBytes.byteLength,
-						topologyUpdates
-					});
-				} else {
-					wasmRuntime.synced = false;
-					result = await postJson('/api/editor/session/edit', {
-						sessionId: item.sessionId,
-						command: item.payload,
-						returnPreview: true,
-						omitProjectBytes: true
-					});
-				}
-				clientLog('PATCH_PIPELINE_LOGGING', 'request:received', {
-					type: item.payload.type,
-					durationMs: Math.round(performance.now() - requestStartedAt),
-					localEdit: Boolean(localResult?.handled),
-					hasFullPreview: Boolean(result.previewBase64),
-					hasPatch: Boolean(result.previewPatchBase64 && result.previewPatch)
-				});
-				if (item.sessionId === state.sessionId) {
-					if (result.metadata) setSessionMetadata(result.metadata);
-					if (result.previewBase64) await setPreview(result.previewBase64, false);
-					else if (result.previewPatchBase64 && result.previewPatch)
-						await applyPreviewPatch(result.previewPatchBase64, result.previewPatch);
-					state.dirty = true;
-					setStatus(label('unsaved'));
-				}
-				succeeded = true;
-				settleOptimisticCommit(item.optimisticCommit, true);
-			} else {
-				wasmRuntime.synced = false;
-				result = await postJson('/api/editor/session/history', {
-					sessionId: item.sessionId,
-					action: item.payload
-				});
-				if (item.sessionId === state.sessionId) {
-					if (result.metadata) setSessionMetadata(result.metadata);
-					else {
-						state.canUndo = Boolean(result.canUndo);
-						state.canRedo = Boolean(result.canRedo);
-					}
-					if (result.previewBase64) await setPreview(result.previewBase64, false);
-					if (result.changed) {
-						clearOptimisticState();
-						resetTopology();
-						void loadTopology(item.sessionId);
-						state.dirty = true;
-						state.selectedText = null;
-						state.textDragPoint = null;
-						byId('deleteText').disabled = true;
-						byId('textValue').value = '';
-						setStatus(label('unsaved'));
-						renderOverlay();
-					}
-				}
-				succeeded = true;
-			}
-		} catch (error) {
-			if (localTerrainPending) {
-				await wasmFinishTerrainTransaction(false);
-				wasmRuntime.synced = false;
-			}
-			clientLog('PATCH_PIPELINE_LOGGING', 'operation:error', {
-				type: item.payload?.type || item.kind,
-				error: String(error)
-			});
-			if (item.sessionId === state.sessionId) setStatus(label('genericError'));
-		} finally {
-			if (!succeeded && item.optimisticCommit) settleOptimisticCommit(item.optimisticCommit, false);
-			item.resolve?.(result);
-			state.editPending = false;
-			renderHistoryControls();
-			void processEditorOperations();
-		}
-	}
+        if (state.editPending) return;
+        const item = state.operationQueue.shift();
+        if (!item) { notifyEditorIdle(); renderHistoryControls(); return; }
+        state.editPending = true;
+        renderHistoryControls();
+        let result = null;
+        let succeeded = false;
+        try {
+            await requireWasmSession(item.sessionId);
+            if (item.kind === 'edit') {
+                const commandBytes = new TextEncoder().encode(JSON.stringify(item.payload)).buffer;
+                result = await wasmRequest('edit', {sessionId:item.sessionId, commandBytes}, [commandBytes]);
+            } else result = await wasmRequest('history', {sessionId:item.sessionId, action:item.payload});
+            if (!result?.handled) throw new Error('Wasm editor did not handle the operation');
+            await applyWasmFrame(result, item.sessionId);
+            if (item.sessionId === state.sessionId && result.changed) {
+                state.dirty = true;
+                setStatus(label('unsaved'));
+                if (item.kind !== 'edit') {
+                    clearOptimisticState();
+                    state.selectedText = null; state.textDragPoint = null;
+                    byId('deleteText').disabled = true; byId('textValue').value = '';
+                    renderOverlay();
+                }
+            }
+            succeeded = true;
+            settleOptimisticCommit(item.optimisticCommit, true);
+        } catch (error) {
+            clientLog('PATCH_PIPELINE_LOGGING', 'operation:error', {type:item.payload?.type || item.kind, error:String(error)});
+            if (item.sessionId === state.sessionId) setStatus(label('genericError'));
+        } finally {
+            if (!succeeded && item.optimisticCommit) settleOptimisticCommit(item.optimisticCommit, false);
+            item.resolve?.(result);
+            state.editPending = false;
+            renderHistoryControls();
+            void processEditorOperations();
+        }
+    }
 
 	function sendEdit(command, coalesce = false, options = {}) {
 		const nextCommand =
@@ -2866,25 +2618,17 @@
 	}
 
 	async function loadIconPreview(image, asset) {
-		try {
-			const response = await fetch('/api/editor/assets/icon-preview', {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({
-					sessionId: state.sessionId,
-					type: asset.type,
-					group: asset.group,
-					name: asset.name
-				})
-			});
-			if (!response.ok) return;
-			const url = URL.createObjectURL(await response.blob());
-			image.onload = () => URL.revokeObjectURL(url);
-			image.src = url;
-		} catch {
-			// Missing preview leaves a neutral tile; placement data remains valid.
-		}
-	}
+        try {
+            const sessionId = state.sessionId;
+            await requireWasmSession(sessionId);
+            const result = await wasmRequest('iconPreview', {sessionId, ...asset});
+            if (sessionId !== state.sessionId || !image.isConnected || !(result?.rgba instanceof ArrayBuffer)) return;
+            const thumbnail = document.createElement('canvas');
+            thumbnail.width = result.width; thumbnail.height = result.height;
+            thumbnail.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(result.rgba), result.width, result.height), 0, 0);
+            image.src = thumbnail.toDataURL('image/png');
+        } catch { /* Placement data remains usable if a preview cannot be decoded. */ }
+    }
 
 	function iconAt(point) {
 		if (state.iconMode === 'erase')
@@ -2979,18 +2723,8 @@
 			});
 		};
 		try {
-			const localResult = await wasmTryOperation(
-				'generate',
-				{
-					name: state.projectName,
-					size,
-					blank: state.generationBlank,
-					regionCount,
-					locale: state.locale || FALLBACK_LOCALE
-				},
-				sessionId
-			);
-			if (!localResult?.handled) wasmRuntime.synced = false;
+			wasmRuntime.synced = false;
+			wasmRuntime.openPromise = null;
 			const response = await fetch('/api/editor/session/generate-stream', {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
@@ -3022,18 +2756,20 @@
 					state.hasFit = false;
 					previewReady = setPreview(result.previewBase64, true, () => {
 						publishProjectThumbnail(true);
-						void loadTopology(state.sessionId);
+
 					});
 					state.dirty = true;
 					setStatus(label('unsaved'));
 				}
 				if (event === 'done') {
-					finishLoading();
 					return false;
 				}
 				if (event === 'error') throw new Error('generationFailed');
 				return true;
 			});
+            await previewReady;
+            if (workspaceRequestId === state.workspaceRequestId)
+                await initializeClientSession(state.sessionId, Math.max(state.metadata?.previewWidth || 1024, state.metadata?.previewHeight || 1024));
 		} catch {
 			if (workspaceRequestId === state.workspaceRequestId) setStatus(label('genericError'));
 		} finally {
@@ -3345,6 +3081,7 @@
 			return;
 		}
 		if (event.button !== 0) return;
+		if (!wasmSessionReady()) return;
 		const point = mapPoint(event);
 		if (!point) return;
 		beginHistoryGesture();
@@ -3526,7 +3263,7 @@
 		(event) => {
 			const commandKey = event.ctrlKey || event.metaKey;
 			const editingText = isTextEditingTarget(event.target);
-			if (commandKey && matchesPhysicalShortcut(event, 'KeyS', ['s', 'ы'])) {
+			if (commandKey && matchesPhysicalShortcut(event, 'KeyS', ['s', 'С‹'])) {
 				event.preventDefault();
 				void saveProject();
 				return;

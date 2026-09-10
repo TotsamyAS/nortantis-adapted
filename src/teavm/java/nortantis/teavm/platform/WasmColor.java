@@ -6,6 +6,18 @@ public final class WasmColor extends Color
 {
 	private final int argb;
 
+	@Override
+	public boolean equals(Object other)
+	{
+		return other instanceof WasmColor color && argb == color.argb;
+	}
+
+	@Override
+	public int hashCode()
+	{
+		return Integer.hashCode(argb);
+	}
+
 	public WasmColor(int red, int green, int blue, int alpha)
 	{
 		argb = (clamp(alpha) << 24) | (clamp(red) << 16) | (clamp(green) << 8) | clamp(blue);

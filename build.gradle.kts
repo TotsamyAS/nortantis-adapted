@@ -35,6 +35,7 @@ dependencies {
     // TeaVM-only browser interop annotations/API. Keep these out of the JVM runtime classpath.
     add("teavm", "org.teavm:teavm-jso:0.15.0")
     add("teavm", "org.teavm:teavm-jso-apis:0.15.0")
+    add("teavm", "org.teavm:teavm-core:0.15.0")
 }
 
 
@@ -64,8 +65,8 @@ tasks.named("generateWasmGC") {
         println("[nortantis-teavm] mainClass=nortantis.teavm.NortantisWasmEntrypoint")
         println("[nortantis-teavm] output=${nortantisWasmFile.get().asFile.absolutePath}")
         println("[nortantis-teavm] sharedBuffer=false; minDirectBuffersSize=64 MiB")
-        println("[nortantis-teavm] reachableExports=probe,openProject,installTopology,editTerrain,commitTerrainEdit,rollbackTerrainEdit,currentProject")
-        println("[nortantis-teavm] terrain.stroke mutates CenterEdit in TeaVM; JavaRESTSERVER is only the temporary incremental renderer for that operation; generation/other edits remain fallback")
+        println("[nortantis-teavm] reachableExports=probe,installResource,initializeResources,openProject,edit,history,query,iconPreview,currentProject")
+        println("[nortantis-teavm] original Java editor commands and incremental renderer run in Worker; transport=RGBA; initial generation/export remain on JVM")
     }
     doLast {
         val wasm = nortantisWasmFile.get().asFile
@@ -242,10 +243,12 @@ sourceSets {
         java {
             setSrcDirs(listOf("src"))
             include("**/*.java")
+            exclude("teavm/**")
         }
         resources {
             setSrcDirs(listOf("src"))
             include("**/*.properties", "**/manifest.txt", "nortantis/rest/editor/**")
+            exclude("teavm/**")
         }
     }
     test {
@@ -286,6 +289,11 @@ tasks.register("generateAssetManifest") {
 
 sourceSets.main.get().resources.srcDirs("${layout.buildDirectory.get()}/generated-resources")
 tasks.processResources { dependsOn("generateAssetManifest") }
+
+// The browser loads the same packaged art resources as the JVM, including in runRest.
+tasks.processResources {
+    from("assets") { into("assets") }
+}
 
 spotless {
     java {

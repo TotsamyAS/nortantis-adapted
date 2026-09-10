@@ -7,19 +7,42 @@
 			<attribute name="test" value="true"/>
 		</attributes>
 	</classpathentry>
-	<classpathentry including="**/*.properties|**/manifest.txt|nortantis/rest/editor/**|**/*.java" kind="src" output="bin/main" path="src">
+	<classpathentry excluding="teavm/**" including="**/*.properties|**/manifest.txt|nortantis/rest/editor/**|**/*.java" kind="src" output="bin/main" path="src">
 		<attributes>
 			<attribute name="gradle_scope" value="main"/>
-			<attribute name="gradle_used_by_scope" value="main,test"/>
+			<attribute name="gradle_used_by_scope" value="main,test,teavm"/>
 		</attributes>
 	</classpathentry>
-	<classpathentry including="**/*.properties|**/manifest.txt|nortantis/rest/editor/**" kind="src" output="bin/main" path="build/generated-resources">
+	<classpathentry excluding="teavm/**" including="**/*.properties|**/manifest.txt|nortantis/rest/editor/**" kind="src" output="bin/main" path="build/generated-resources">
 		<attributes>
 			<attribute name="gradle_scope" value="main"/>
-			<attribute name="gradle_used_by_scope" value="main,test"/>
+			<attribute name="gradle_used_by_scope" value="main,test,teavm"/>
+		</attributes>
+	</classpathentry>
+	<classpathentry kind="src" output="bin/teavm" path="src/teavm/java">
+		<attributes>
+			<attribute name="gradle_scope" value="teavm"/>
+			<attribute name="gradle_used_by_scope" value="test,teavm"/>
+		</attributes>
+	</classpathentry>
+	<classpathentry kind="src" output="bin/teavm" path="src/teavm/resources">
+		<attributes>
+			<attribute name="gradle_scope" value="teavm"/>
+			<attribute name="gradle_used_by_scope" value="test,teavm"/>
 		</attributes>
 	</classpathentry>
 	<classpathentry kind="con" path="org.eclipse.jdt.launching.JRE_CONTAINER/org.eclipse.jdt.internal.debug.ui.launcher.StandardVMType/JavaSE-21/"/>
 	<classpathentry kind="con" path="org.eclipse.buildship.core.gradleclasspathcontainer"/>
+	<classpathentry kind="src" path="bin/generated-sources/annotations">
+		<attributes>
+			<attribute name="optional" value="true"/>
+		</attributes>
+	</classpathentry>
+	<classpathentry kind="src" output="bin/test" path="bin/generated-test-sources/annotations">
+		<attributes>
+			<attribute name="optional" value="true"/>
+			<attribute name="test" value="true"/>
+		</attributes>
+	</classpathentry>
 	<classpathentry kind="output" path="bin/default"/>
 </classpath>
