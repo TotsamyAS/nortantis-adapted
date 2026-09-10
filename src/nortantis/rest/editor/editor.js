@@ -76,6 +76,7 @@
 		},
 		sessionId: null,
 		projectName: '',
+		projectResolution: null,
 		metadata: null,
 		activeTool: 'projects',
 		scale: 1,
@@ -1086,11 +1087,15 @@
 		});
 	}
 
-	async function wasmOpenProject(projectId, projectBase64, previewMaxDimension = 1024) {
+	async function wasmOpenProject(projectId, projectBase64, projectResolution) {
         wasmRuntime.synced = false;
         renderHostState();
         const bytes = base64ToBytes(projectBase64);
-        const result = await wasmRequest('openProject', {sessionId:projectId, projectBytes:bytes.buffer, previewMaxDimension}, [bytes.buffer]);
+        const result = await wasmRequest('openProject', {
+            sessionId:projectId,
+            projectBytes:bytes.buffer,
+            projectResolution:Number.isFinite(projectResolution) && projectResolution > 0 ? projectResolution : null
+        }, [bytes.buffer]);
         if (state.sessionId !== projectId) return false;
         if (!result?.handled) throw new Error('Wasm editor did not open the project');
         await applyWasmFrame(result, projectId);
@@ -1101,11 +1106,11 @@
         return true;
     }
 
-    async function initializeClientSession(sessionId, previewMaxDimension = 1024) {
-        // One canonical project snapshot after server load/generation. No edit requests follow it.
-        const snapshot = await postJson('/api/editor/session/project', {sessionId});
-        if (state.sessionId !== sessionId) return false;
-        wasmRuntime.openPromise = wasmOpenProject(sessionId, snapshot.projectBase64, previewMaxDimension);
+    async function initializeClientSession(sessionId, projectBase64, projectResolution) {
+        // The project sent to TeaVM may use a reduced render resolution. projectResolution remains canonical and is restored only when
+        // serializing for save/export, so browser quality tuning never changes the stored .nort project.
+        if (state.sessionId !== sessionId || !projectBase64) return false;
+        wasmRuntime.openPromise = wasmOpenProject(sessionId, projectBase64, projectResolution);
         return await wasmRuntime.openPromise;
     }
 
@@ -1795,11 +1800,13 @@
 			return;
 		}
 
-		// Terrain uses the canonical Java selection in the Worker
-		// (including noisy-edge outlines), while icon brushes can use the
-		// already-loaded client topology. The removed behaviour is only the filled
-		// optimistic land/water paint shown after pointer-down.
-		if (state.activeTool !== 'terrain' && topologyReady()) {
+		// Terrain and forest placement both use the canonical Java selection in the Worker, including noisy-edge outlines. That keeps the
+		// highlighted cells identical to the centers which the corresponding edit command will actually change. Other icon brushes can
+		// still use the already-loaded client topology for immediate feedback.
+		const useCanonicalSelection =
+			state.activeTool === 'terrain' ||
+			(state.activeTool === 'icons' && state.iconMode !== 'erase' && state.selectedAsset?.type === 'trees');
+		if (!useCanonicalSelection && state.activeTool !== 'terrain' && topologyReady()) {
 			if (state.drawing && state.activeTool === 'icons') {
 				state.brushPolygons = [];
 				state.brushEdges = [];
@@ -1922,6 +1929,7 @@
 		queuedPathPreview = null;
 		state.sessionId = data.projectId;
 		state.projectName = data.name || label('editorTitle');
+		state.projectResolution = null;
 		state.hasFit = false;
 		state.dirty = false;
 		state.selectedText = null;
@@ -1940,6 +1948,7 @@
 		renderHostState();
 		showLoading(label('loadingProject'), label('opening'), 8);
 		let previewReady = Promise.resolve();
+		let browserProjectBase64 = null;
 		let loadingFinished = false;
 		const finishLoading = () => {
 			if (loadingFinished) return;
@@ -1971,6 +1980,8 @@
 				}
 				if (event === 'result') {
 					const result = JSON.parse(payload);
+					browserProjectBase64 = result.projectBase64 || null;
+					state.projectResolution = Number(result.projectResolution) || null;
 					setSessionMetadata(result.metadata);
 					previewReady = setPreview(result.previewBase64, true, () => {
 						publishProjectThumbnail(false);
@@ -1986,7 +1997,7 @@
 			});
             await previewReady;
             if (workspaceRequestId === state.workspaceRequestId)
-                await initializeClientSession(state.sessionId, Math.max(state.metadata?.previewWidth || 1024, state.metadata?.previewHeight || 1024));
+                await initializeClientSession(state.sessionId, browserProjectBase64 || data.projectBase64, state.projectResolution);
 		} catch {
 			if (workspaceRequestId === state.workspaceRequestId) setStatus(label('genericError'));
 		} finally {
@@ -2341,7 +2352,9 @@
 		if (gesture.points.length >= MAX_ICON_STROKE_POINTS) return;
 		gesture.points.push([point.x, point.y]);
 		gesture.lastPoint = point;
-		if (!topologyReady()) return;
+		// Forest placement is previewed by the same canonical Worker query as terrain. Do not overlay the client-topology polygon fill here:
+		// center.corners is not an ordered render contour and produced the misleading triangle fan seen during forest strokes.
+		if (gesture.mode === 'trees' || !topologyReady()) return;
 		const polygons = selectTopologyPolygons(point, gesture.radius);
 		polygons.forEach((polygon) => gesture.centerIds.add(polygon.index));
 		addOptimisticPolygons(polygons, gesture.mode, gesture.token);
@@ -2773,6 +2786,7 @@
 		byId('generationDialog').close();
 		showLoading(label('generating'), label('phaseStarting'), 1);
 		let previewReady = Promise.resolve();
+		let browserProjectBase64 = null;
 		let loadingFinished = false;
 		const finishLoading = () => {
 			if (loadingFinished) return;
@@ -2807,6 +2821,8 @@
 				}
 				if (event === 'result') {
 					const result = JSON.parse(data);
+					browserProjectBase64 = result.projectBase64 || null;
+					state.projectResolution = Number(result.projectResolution) || null;
 					setSessionMetadata(result.metadata);
 					state.historyGroup = null;
 					clearOperationQueue();
@@ -2828,7 +2844,7 @@
 			});
             await previewReady;
             if (workspaceRequestId === state.workspaceRequestId)
-                await initializeClientSession(state.sessionId, Math.max(state.metadata?.previewWidth || 1024, state.metadata?.previewHeight || 1024));
+                await initializeClientSession(state.sessionId, browserProjectBase64, state.projectResolution);
 		} catch {
 			if (workspaceRequestId === state.workspaceRequestId) setStatus(label('genericError'));
 		} finally {

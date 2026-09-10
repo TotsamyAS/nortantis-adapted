@@ -24,6 +24,7 @@ public final class NortantisWasmEntrypoint
     private static EditorSession session;
     private static boolean initialized;
     private static boolean renderValid;
+    private static double canonicalProjectResolution;
     private static double[][] topologyState;
     private static double[] topologyScratch = new double[32];
 
@@ -53,15 +54,14 @@ public final class NortantisWasmEntrypoint
     @JSBody(params="message",script="console.error('[nortantis-teavm-java] ' + message);")
     private static native void reportJavaError(String message);
 
-    @JSExport public static JSPromise<JSObject> openProject(byte[] bytes,int previewMaxDimension) {
+    @JSExport public static JSPromise<JSObject> openProject(byte[] bytes,double projectResolution) {
         return callAsync(() -> {
             initialize();
             if(bytes == null || bytes.length == 0) throw new IllegalArgumentException("Empty project");
-            if(previewMaxDimension < 1 || previewMaxDimension > 8192) throw new IllegalArgumentException("Invalid preview size");
-            // The server supplies canonical projects after its load/generation migrations.
+            // The server may lower only the Worker copy's resolution for interactive rendering. Keep the canonical project resolution
+            // separately so save/export serializes the original quality setting instead of persisting the browser performance knob.
             MapSettings settings=MapSettings.fromJsonWithoutPostLoadConversions(new String(bytes,StandardCharsets.UTF_8));
-            // Resolution in this snapshot was already fitted by the server. Fitting
-            // rounded preview dimensions again shrinks the map on every recreation.
+            canonicalProjectResolution=Double.isFinite(projectResolution) && projectResolution > 0.0 ? projectResolution : settings.resolution;
             EditorSession next=createSession(settings,null);
             if(session!=null) session.close();
             session=next;
@@ -74,6 +74,7 @@ public final class NortantisWasmEntrypoint
         try {
             MapCreator creator=new MapCreator();
             creator.overrideMemoryMode(true);
+            creator.cacheMapBeforeAddingTextInLowMemoryMode(true);
             Image map=creator.createMap(settings,dimensions,parts);
             ensureEdits(settings);
             if(!settings.edits.isInitialized()) settings.edits.initializeCenterEdits(parts.graph.centers);
@@ -99,6 +100,7 @@ public final class NortantisWasmEntrypoint
                 MapSettings settings=session.settings;
                 List<MapText> textChanged=new ArrayList<>();
                 String type=(String)command.get("type");
+                boolean textBoundsWereCurrent=!settings.edits.textBoundsNeedRefresh;
                 int textIndex=command.get("index") instanceof Number ? ((Number)command.get("index")).intValue() : -1;
                 if(isTextCommand(command) && textIndex>=0 && textIndex<settings.edits.text.size())
                     textChanged.add(settings.edits.text.get(textIndex).deepCopy());
@@ -121,8 +123,11 @@ public final class NortantisWasmEntrypoint
                     if(isTextCommand(command)) {
                         if(type.equals("text.add")) textChanged.add(settings.edits.text.get(settings.edits.text.size()-1));
                         else if(type.equals("text.update") && textIndex>=0 && textIndex<settings.edits.text.size()) textChanged.add(settings.edits.text.get(textIndex));
+                        // A direct text edit only invalidates the changed label. The incremental draw below refreshes that label's bounds;
+                        // unchanged labels can keep their already-current bounds instead of forcing TextDrawer to measure every label again.
+                        if(textBoundsWereCurrent) settings.edits.textBoundsNeedRefresh=false;
                         if(!textChanged.isEmpty()) bounds=creator.incrementalUpdateText(settings,session.mapParts,session.map,textChanged);
-                    } else bounds=creator.incrementalUpdateForCentersAndEdges(settings,session.mapParts,session.map,changed,null,false);
+                    } else bounds=creator.incrementalUpdateForCentersAndEdges(settings,session.mapParts,session.map,changed,null,false,!isIconPlacementCommand(type));
                     // Coastline smoothing/dashed borders can schedule a second, larger repaint.
                     if(!creator.centersToRedrawLowPriority.isEmpty())
                         bounds=union(bounds,creator.incrementalUpdateForCentersAndEdges(settings,session.mapParts,session.map,
@@ -130,7 +135,7 @@ public final class NortantisWasmEntrypoint
                 }
                 long renderedAt=System.currentTimeMillis();
                 session.commitHistory(historyBefore,command);
-                JSObject response=result(bounds,true,firstRegionPaint);
+                JSObject response=result(bounds,true,firstRegionPaint,commandMayChangeTopology(type));
                 editTiming(type,(int)(copiedAt-startedAt),(int)(appliedAt-copiedAt),
                     (int)(renderedAt-appliedAt),(int)(System.currentTimeMillis()-renderedAt),changed.size());
                 return response;
@@ -152,8 +157,29 @@ public final class NortantisWasmEntrypoint
             } catch(Exception error) { renderValid=false; throw error; }
         });
     }
+    private static boolean commandMayChangeTopology(String type) {
+        // Only terrain and region tools mutate the center water/region state or the noisy center geometry exposed through polygon updates.
+        // Text, icons/trees, roads and rivers can skip the O(center-count) topology diff after their pixel patch is rendered.
+        return type.startsWith("terrain.") || type.startsWith("region.");
+    }
+    private static boolean isIconPlacementCommand(String type) {
+        // addOrUpdateIconsFromEdits reports both the previous and replacement bounds for these commands, so they do not need the outer
+        // terrain-effects expansion. Erase/clear commands keep the conservative path because removed free-icon bounds are not carried
+        // through EditorCommands today.
+        return type.equals("icon.center.set") || type.equals("trees.center.set") || type.equals("trees.stroke");
+    }
     @JSExport public static JSPromise<Uint8Array> currentProject() {
-        return callAsync(() -> { requireSession(); return toJsBytes(session.settings.toJsonString().getBytes(StandardCharsets.UTF_8)); });
+        return callAsync(() -> {
+            requireSession();
+            double renderResolution=session.settings.resolution;
+            try {
+                if(Double.isFinite(canonicalProjectResolution) && canonicalProjectResolution > 0.0)
+                    session.settings.resolution=canonicalProjectResolution;
+                return toJsBytes(session.settings.toJsonString().getBytes(StandardCharsets.UTF_8));
+            } finally {
+                session.settings.resolution=renderResolution;
+            }
+        });
     }
     @JSExport public static JSPromise<JSObject> query(String operation,byte[] bytes) {
         return callAsync(() -> {
@@ -252,10 +278,13 @@ public final class NortantisWasmEntrypoint
         return sessionMetadataJson(session);
     }
     private static JSObject result(IntRectangle bounds,boolean changed,boolean includeTopology) {
+        return result(bounds,changed,includeTopology,true);
+    }
+    private static JSObject result(IntRectangle bounds,boolean changed,boolean includeTopology,boolean topologyMayHaveChanged) {
         IntRectangle clipped=bounds==null ? null : bounds.findIntersection(fullBounds());
         if(clipped!=null && clipped.isEmpty()) clipped=null;
         Uint8ClampedArray rgba=clipped==null ? null : ((WasmImage)session.map).rgba(clipped);
-        String polygons=changed || includeTopology ? topologyChanges(includeTopology) : null;
+        String polygons=includeTopology ? topologyChanges(true) : changed && topologyMayHaveChanged ? topologyChanges(false) : null;
         return frame(rgba,clipped==null ? 0 : clipped.x,clipped==null ? 0 : clipped.y,clipped==null ? 0 : clipped.width,
             clipped==null ? 0 : clipped.height,metadata(),includeTopology ? polygons : null,includeTopology ? null : polygons,changed);
     }

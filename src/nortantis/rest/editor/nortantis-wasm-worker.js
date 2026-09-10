@@ -69,7 +69,7 @@ async function handle(op, payload) {
     if (op === 'openProject') {
         sessionId = null;
         await resources(java);
-        const result = await java.openProject(new Uint8Array(payload.projectBytes), payload.previewMaxDimension || 1024);
+        const result = await java.openProject(new Uint8Array(payload.projectBytes), payload.projectResolution || 0);
         sessionId = payload.sessionId;
         return result;
     }

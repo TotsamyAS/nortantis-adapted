@@ -1,4 +1,8 @@
 {
+	"rendering": {
+		"browserResolutionPercent": 80
+	},
+
 	"logging": {
 		"BRUSH_LOGGING": false,
 		"BORDERS_LOGGING": false,

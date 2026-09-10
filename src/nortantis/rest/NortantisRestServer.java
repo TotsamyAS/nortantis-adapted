@@ -100,6 +100,8 @@ public class NortantisRestServer
 	private static final String PATCH_PIPELINE_LOG_PREFIX = "[nortantis-patch-pipeline]";
 	private static final ConcurrentHashMap<String, Boolean> SERVICE_LOGGING = new ConcurrentHashMap<>();
 	private static final ConcurrentHashMap<String, EditorSession> EDITOR_SESSIONS = new ConcurrentHashMap<>();
+	private static final double DEFAULT_BROWSER_RESOLUTION_PERCENT = 80.0;
+	private static double browserResolutionPercent = DEFAULT_BROWSER_RESOLUTION_PERCENT;
 
 	public static void main(String[] args) throws IOException
 	{
@@ -260,12 +262,21 @@ public class NortantisRestServer
 					toolLog(ToolLog.PROJECTS, "session-open-stream:start", "sessionId", sessionId, "projectBytes", Files.size(project));
 				}
 				MapSettings settings = new MapSettings(project.toString());
+				double projectResolution = settings.resolution;
 				Dimension maxDimensions = readMaxDimensions(input);
 				MapParts mapParts = new MapParts();
 				Image image = new MapCreator(message -> emitGenerationPhase(emitter, message)).createMap(settings, maxDimensions, mapParts);
 				storeEditorSession(sessionId, settings, mapParts, image, maxDimensions);
 				EditorSession session = EDITOR_SESSIONS.get(sessionId);
-				emitter.send("result", "{\"previewBase64\":\"" + imageToBase64(image, ".png") + "\",\"metadata\":" + sessionMetadataJson(session) + "}");
+
+				// createMap(maxDimensions) intentionally mutates settings.resolution for the REST preview. Keep that cheap preview, but send the
+				// browser a separate project copy whose resolution is scaled by rendering.browserResolutionPercent. The original project resolution is
+				// returned separately and restored by TeaVM only when serializing save/export.
+				MapSettings browserSettings = session.settings.deepCopy();
+				browserSettings.resolution = browserResolution(projectResolution);
+				String browserProjectBase64 = Base64.getEncoder().encodeToString(browserSettings.toJsonString().getBytes(StandardCharsets.UTF_8));
+				emitter.send("result", "{\"previewBase64\":\"" + imageToBase64(image, ".png") + "\",\"projectBase64\":\"" + browserProjectBase64 + "\",\"projectResolution\":"
+						+ projectResolution + ",\"browserResolution\":" + browserSettings.resolution + ",\"metadata\":" + sessionMetadataJson(session) + "}");
 				emitter.send("done", "{}");
 				if (isToolLoggingEnabled(ToolLog.PROJECTS))
 				{
@@ -539,7 +550,12 @@ public class NortantisRestServer
 				storeEditorSession(sessionId, settings, mapParts, result, maxDimensions);
 				settings.writeToFile(project.toString());
 				EditorSession session = EDITOR_SESSIONS.get(sessionId);
-				emitter.send("result", "{\"previewBase64\":\"" + imageToBase64(result, ".png") + "\",\"metadata\":" + sessionMetadataJson(session) + "}");
+				double projectResolution = settings.resolution;
+				MapSettings browserSettings = settings.deepCopy();
+				browserSettings.resolution = browserResolution(projectResolution);
+				String browserProjectBase64 = Base64.getEncoder().encodeToString(browserSettings.toJsonString().getBytes(StandardCharsets.UTF_8));
+				emitter.send("result", "{\"previewBase64\":\"" + imageToBase64(result, ".png") + "\",\"projectBase64\":\"" + browserProjectBase64 + "\",\"projectResolution\":"
+						+ projectResolution + ",\"browserResolution\":" + browserSettings.resolution + ",\"metadata\":" + sessionMetadataJson(session) + "}");
 				emitter.send("done", "{}");
 				if (isToolLoggingEnabled(ToolLog.GENERATION))
 				{
@@ -1783,6 +1799,7 @@ public class NortantisRestServer
 	private static void loadServiceConfig()
 	{
 		SERVICE_LOGGING.clear();
+		browserResolutionPercent = DEFAULT_BROWSER_RESOLUTION_PERCENT;
 		for (ToolLog tool : ToolLog.values())
 		{
 			SERVICE_LOGGING.put(tool.configKey, false);
@@ -1797,6 +1814,20 @@ public class NortantisRestServer
 		try
 		{
 			JSONObject root = (JSONObject) new JSONParser().parse(Files.readString(path, StandardCharsets.UTF_8));
+			JSONObject rendering = root.get("rendering") instanceof JSONObject ? (JSONObject) root.get("rendering") : new JSONObject();
+			Object configuredPercent = rendering.get("browserResolutionPercent");
+			if (configuredPercent instanceof Number)
+			{
+				double percent = ((Number) configuredPercent).doubleValue();
+				if (Double.isFinite(percent) && percent > 0.0 && percent <= 100.0)
+				{
+					browserResolutionPercent = percent;
+				}
+				else
+				{
+					System.err.println("[nortantis-config] rendering.browserResolutionPercent must be in (0, 100], using " + DEFAULT_BROWSER_RESOLUTION_PERCENT);
+				}
+			}
 			JSONObject logging = root.get("logging") instanceof JSONObject ? (JSONObject) root.get("logging") : new JSONObject();
 			for (ToolLog tool : ToolLog.values())
 			{
@@ -1807,6 +1838,12 @@ public class NortantisRestServer
 		{
 			System.err.println("[nortantis-config] invalid config path=" + path.toAbsolutePath() + " error=" + ex.getMessage());
 		}
+	}
+
+	private static double browserResolution(double projectResolution)
+	{
+		double resolution = projectResolution == 0.0 ? 1.0 : projectResolution;
+		return resolution * (browserResolutionPercent / 100.0);
 	}
 
 	private static Path findServiceConfigPath()

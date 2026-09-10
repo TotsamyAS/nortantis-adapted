@@ -43,6 +43,7 @@ public class MapCreator implements WarningLogger
 	private List<IconDrawer.CityIconRemovedForWater> citiesRemovedForTouchingWater = new ArrayList<>();
 	public ConcurrentHashMap<Integer, Center> centersToRedrawLowPriority;
 	private Boolean memoryModeOverride;
+	private boolean cacheMapBeforeAddingTextInLowMemoryMode;
 	private final Consumer<String> progressListener;
 
 	/**
@@ -51,6 +52,15 @@ public class MapCreator implements WarningLogger
 	public void overrideMemoryMode(Boolean isLowMemory)
 	{
 		memoryModeOverride = isLowMemory;
+	}
+
+	/**
+	 * Keeps the normal text-edit cache even when low-memory rendering is forced. This is opt-in so desktop/REST low-memory behavior remains
+	 * unchanged; the TeaVM editor uses it because text edits otherwise have to rebuild terrain and icons for every changed label.
+	 */
+	public void cacheMapBeforeAddingTextInLowMemoryMode(boolean cache)
+	{
+		cacheMapBeforeAddingTextInLowMemoryMode = cache;
 	}
 
 	public MapCreator()
@@ -138,7 +148,11 @@ public class MapCreator implements WarningLogger
 		TextDrawer textDrawer = new TextDrawer(settings);
 		textDrawer.setMapTexts(settings.edits.text);
 		double effectsPadding = calcEffectsPadding(settings);
-		mapParts.iconDrawer = new IconDrawer(mapParts.graph, new Random(), settings);
+		boolean useTextCache = onlyTextChanged && mapParts.mapBeforeAddingText != null;
+		if (!useTextCache)
+		{
+			mapParts.iconDrawer = new IconDrawer(mapParts.graph, new Random(), settings);
+		}
 
 		final int paddingToAccountForIntegerTruncation = 4;
 		IntRectangle bounds = null;
@@ -155,7 +169,10 @@ public class MapCreator implements WarningLogger
 
 			Rectangle padded = change.pad(paddingToAccountForIntegerTruncation, paddingToAccountForIntegerTruncation);
 			IntRectangle updateBounds;
-			mapParts.iconDrawer.addOrUpdateIconsFromEdits(settings.edits, Collections.emptySet(), padded, this);
+			if (!useTextCache)
+			{
+				mapParts.iconDrawer.addOrUpdateIconsFromEdits(settings.edits, Collections.emptySet(), padded, this);
+			}
 			updateBounds = incrementalUpdateBounds(settings, mapParts, fullSizeMap, padded, effectsPadding, textDrawer, onlyTextChanged);
 			if (bounds == null)
 			{
@@ -194,6 +211,17 @@ public class MapCreator implements WarningLogger
 	 */
 	public IntRectangle incrementalUpdateForCentersAndEdges(final MapSettings settings, MapParts mapParts, Image fullSizedMap, Set<Integer> centersChangedIds, Set<Integer> edgesChangedIds,
 			boolean isLowPriorityChange)
+	{
+		return incrementalUpdateForCentersAndEdges(settings, mapParts, fullSizedMap, centersChangedIds, edgesChangedIds, isLowPriorityChange, true);
+	}
+
+	/**
+	 * Variant for editor commands which only change icons. The terrain still renders through the original incremental pipeline, but the
+	 * replace rectangle does not need the extra outer effects expansion because no coast/ocean/region effect itself changed. drawBounds is
+	 * still padded normally, so the pixels copied back are produced with the same surrounding context as other incremental draws.
+	 */
+	public IntRectangle incrementalUpdateForCentersAndEdges(final MapSettings settings, MapParts mapParts, Image fullSizedMap, Set<Integer> centersChangedIds, Set<Integer> edgesChangedIds,
+			boolean isLowPriorityChange, boolean terrainEffectsMayHaveChanged)
 	{
 		Set<Center> centersChanged;
 		if (centersChangedIds != null)
@@ -234,8 +262,9 @@ public class MapCreator implements WarningLogger
 		}
 
 		double effectsPadding = calcEffectsPadding(settings);
-		// The bounds to replace in the original map.
-		Rectangle replaceBounds = centersChangedBounds.pad(effectsPadding, effectsPadding);
+		// Terrain changes can alter blurred/shaded pixels outside the edited centers. Icon-only changes cannot, so avoid expanding the replace
+		// rectangle here; incrementalUpdateBounds still pads drawBounds by effectsPadding to preserve the original rendering context.
+		Rectangle replaceBounds = terrainEffectsMayHaveChanged ? centersChangedBounds.pad(effectsPadding, effectsPadding) : centersChangedBounds;
 
 		// Refresh the center lookup only where noisy edges were actually rebuilt. Color-only region edits can include every center in a
 		// large region even though none of their geometry changed; rebuilding their lookup slices makes recoloring unnecessarily expensive.
@@ -1330,7 +1359,7 @@ public class MapCreator implements WarningLogger
 
 		if (mapParts != null)
 		{
-			if (!isLowMemoryMode)
+			if (!isLowMemoryMode || cacheMapBeforeAddingTextInLowMemoryMode)
 			{
 				mapParts.mapBeforeAddingText = map.deepCopy();
 			}
