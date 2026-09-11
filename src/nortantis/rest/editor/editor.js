@@ -132,7 +132,6 @@
 		historyGroup: null,
 		historyCounter: 0,
 		dirty: false,
-		generationBlank: false,
 		allowNextProjectOpen: false,
 		previewVersion: 0,
 		projectPreviewData: {},
@@ -865,8 +864,13 @@
 		const hasActiveProject = Boolean(state.sessionId);
 		const hasEditorSession = wasmSessionReady();
 		byId('saveProject').disabled = !hasEditorSession || host.saving;
+		const openGeneration = byId('openGeneration');
+		openGeneration.disabled = !hasActiveProject || Boolean(host.loading);
+		openGeneration.hidden = !hasActiveProject;
 		document.querySelectorAll('[data-tool-button]').forEach((button) => {
-			button.disabled = !hasEditorSession && !ALWAYS_AVAILABLE_TOOLS.has(button.dataset.toolButton);
+			const tool = button.dataset.toolButton;
+			const availableWithoutMap = ALWAYS_AVAILABLE_TOOLS.has(tool) || (tool === 'generation' && hasActiveProject);
+			button.disabled = !hasEditorSession && !availableWithoutMap;
 		});
 		if (!hasActiveProject && !ALWAYS_AVAILABLE_TOOLS.has(state.activeTool)) setTool('projects');
 		const exportButton = byId('exportProject');
@@ -959,6 +963,7 @@
 			const print = document.createElement('button');
 			print.type = 'button';
 			print.className = 'ui-button icon-only project-print';
+			print.disabled = !(Number(project.size) > 0);
 			print.innerHTML = iconUse('printer');
 			print.dataset.tooltip = label('printProject');
 			print.setAttribute('aria-label', `${label('printProject')}: ${project.name}`);
@@ -1922,7 +1927,7 @@
 	}
 
 	async function openProject(data) {
-		if (!data?.projectId || !data?.projectBase64) return;
+		if (!data?.projectId) return;
 		const workspaceRequestId = ++state.workspaceRequestId;
 		window.clearTimeout(pathPreviewTimer);
 		pathPreviewVersion += 1;
@@ -1944,6 +1949,22 @@
 		state.pathPreviewPoints = [];
 		state.pathPreviewPolygons = [];
 		state.pathPreviewEdges = [];
+		wasmRuntime.synced = false;
+		wasmRuntime.sessionId = null;
+		wasmRuntime.openPromise = null;
+		if (!data.projectBase64) {
+			setSessionMetadata(null);
+			map.width = 0;
+			map.height = 0;
+			optimisticMap.width = 0;
+			optimisticMap.height = 0;
+			mapSurface.removeAttribute('style');
+			overlay.replaceChildren();
+			emptyWorkspace.hidden = false;
+			setTool('projects');
+			renderHostState();
+			return;
+		}
 		emptyWorkspace.hidden = true;
 		renderHostState();
 		showLoading(label('loadingProject'), label('opening'), 8);
@@ -1958,8 +1979,6 @@
 			});
 		};
 		try {
-			wasmRuntime.synced = false;
-			wasmRuntime.openPromise = null;
 			const response = await fetch('/api/editor/session/open-stream', {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
@@ -2738,15 +2757,6 @@
 		);
 	}
 
-	function openGenerationDialog(blank) {
-		if (!state.sessionId) return;
-		state.generationBlank = blank;
-		byId('generationDialogTitle').textContent = label(blank ? 'blankTitle' : 'generateTitle');
-		byId('regionCountOptions').hidden = blank;
-		byId('regionCountField').hidden = blank || !byId('customRegionCount').checked;
-		byId('generationDialog').showModal();
-	}
-
 	const PHASE_PROGRESS = {
 		creatingMap: 3,
 		lowMemory: 6,
@@ -2773,17 +2783,16 @@
 		done: 100
 	};
 
-	async function generateMap(size) {
+	async function generateMap(blank) {
 		const sessionId = state.sessionId;
 		if (!sessionId) return;
 		await whenEditorIdle();
 		if (state.sessionId !== sessionId) return;
-		const useCustomRegionCount = !state.generationBlank && byId('customRegionCount').checked;
+		const size = Number(byId('generationSize').value);
 		const regionCountInput = byId('regionCount');
-		if (useCustomRegionCount && !regionCountInput.reportValidity()) return;
+		if (!blank && !regionCountInput.reportValidity()) return;
 		const workspaceRequestId = ++state.workspaceRequestId;
-		const regionCount = useCustomRegionCount ? Number(regionCountInput.value) : null;
-		byId('generationDialog').close();
+		const regionCount = blank ? null : Number(regionCountInput.value);
 		showLoading(label('generating'), label('phaseStarting'), 1);
 		let previewReady = Promise.resolve();
 		let browserProjectBase64 = null;
@@ -2805,7 +2814,7 @@
 					sessionId,
 					name: state.projectName,
 					size,
-					blank: state.generationBlank,
+					blank,
 					regionCount,
 					locale: state.locale || FALLBACK_LOCALE
 				})
@@ -2821,6 +2830,7 @@
 				}
 				if (event === 'result') {
 					const result = JSON.parse(data);
+					emptyWorkspace.hidden = true;
 					browserProjectBase64 = result.projectBase64 || null;
 					state.projectResolution = Number(result.projectResolution) || null;
 					setSessionMetadata(result.metadata);
@@ -2829,10 +2839,7 @@
 					resetTopology();
 					clearOptimisticState();
 					state.hasFit = false;
-					previewReady = setPreview(result.previewBase64, true, () => {
-						publishProjectThumbnail(true);
-
-					});
+					previewReady = setPreview(result.previewBase64, true);
 					state.dirty = true;
 					setStatus(label('unsaved'));
 				}
@@ -2843,8 +2850,10 @@
 				return true;
 			});
             await previewReady;
-            if (workspaceRequestId === state.workspaceRequestId)
-                await initializeClientSession(state.sessionId, browserProjectBase64, state.projectResolution);
+            if (workspaceRequestId === state.workspaceRequestId) {
+                const clientReady = await initializeClientSession(state.sessionId, browserProjectBase64, state.projectResolution);
+                if (clientReady && workspaceRequestId === state.workspaceRequestId) await saveProject();
+            }
 		} catch {
 			if (workspaceRequestId === state.workspaceRequestId) setStatus(label('genericError'));
 		} finally {
@@ -2928,14 +2937,9 @@
 	});
 	byId('saveProject').onclick = () => void saveProject();
 	byId('exportProject').onclick = () => void exportProject();
-	byId('generateMap').onclick = () => openGenerationDialog(false);
-	byId('generateBlank').onclick = () => openGenerationDialog(true);
-	byId('customRegionCount').onchange = () => {
-		byId('regionCountField').hidden = !byId('customRegionCount').checked;
-	};
-	document.querySelectorAll('[data-generation-size]').forEach((button) => {
-		button.onclick = () => void generateMap(Number(button.dataset.generationSize));
-	});
+	byId('generateMap').onclick = () => void generateMap(false);
+	byId('generateBlank').onclick = () => void generateMap(true);
+	byId('openGeneration').onclick = () => setTool('generation');
 	byId('landMode').onclick = () => {
 		state.terrainMode = 'land';
 		byId('landMode').classList.add('active');

@@ -241,7 +241,12 @@ svg:not(.map-overlay) {
 	max-width: 460px;
 	color: var(--muted);
 }
-
+.workspace-empty .ui-button {
+	margin-top: 6px;
+}
+:root[data-theme='light'] .workspace-empty .ui-button.primary {
+	color: #ffffff;
+}
 /* Shared full-app image loading screen, kept in sync with the main application. */
 .app-image-loading-screen[hidden] {
 	display: none;
@@ -1059,6 +1064,9 @@ input[type='range']::-moz-range-thumb {
 .button-stack {
 	display: grid;
 	gap: 8px;
+}
+.full-width {
+	width: 100%;
 }
 .segmented {
 	display: grid;
