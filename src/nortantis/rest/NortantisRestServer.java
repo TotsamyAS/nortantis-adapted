@@ -1524,7 +1524,7 @@ public class NortantisRestServer
 		{
 			Point point = new Point(commandPoint.x * resolution - borderPadding, commandPoint.y * resolution - borderPadding);
 			Set<Center> selected = selectCentersForBrush(graph, point, radius);
-			Integer regionIdToExpand = "land".equals(mode) ? findNearestRegionId(settings, graph, point) : null;
+			Integer regionIdToExpand = "land".equals(mode) ? findOrCreateLandRegionId(settings, graph, point, selected) : null;
 			for (Center center : selected)
 			{
 				changedIds.add(center.index);

@@ -79,6 +79,9 @@ public final class NortantisWasmEntrypoint
             ensureEdits(settings);
             if(!settings.edits.isInitialized()) settings.edits.initializeCenterEdits(parts.graph.centers);
             if(settings.edits.regionEdits.isEmpty()) settings.edits.initializeRegionEdits(parts.graph.regions.values());
+            // Older blank-map sessions could contain user-painted land with no regionId. Repair that project state when the Worker takes
+            // ownership so region paint/boundary tools work immediately after reopening the project.
+            ensureRegionsForUnassignedLand(settings,parts.graph);
             return new EditorSession(settings,parts,map,dimensions);
         } catch(RuntimeException e) { parts.closeImages(); throw e; }
     }
@@ -96,6 +99,7 @@ public final class NortantisWasmEntrypoint
             MapSettings historyBefore=session.prepareHistory(command);
             MapSettings rollback=historyBefore==null ? session.settings.deepCopy() : historyBefore;
             long copiedAt=System.currentTimeMillis();
+            boolean renderStarted=false;
             try {
                 MapSettings settings=session.settings;
                 List<MapText> textChanged=new ArrayList<>();
@@ -114,11 +118,13 @@ public final class NortantisWasmEntrypoint
                 long appliedAt=System.currentTimeMillis();
                 IntRectangle bounds=null;
                 if(firstRegionPaint) {
+                    renderStarted=true;
                     EditorSession next=createSession(settings,session.maxDimensions);
                     next.copyHistoryFrom(session);
                     session.close(); session=next;
                     bounds=fullBounds();
                 } else {
+                    renderStarted=true;
                     MapCreator creator=new MapCreator();
                     if(isTextCommand(command)) {
                         if(type.equals("text.add")) textChanged.add(settings.edits.text.get(settings.edits.text.size()-1));
@@ -141,8 +147,9 @@ public final class NortantisWasmEntrypoint
                 return response;
             } catch(Exception error) {
                 session.settings=rollback;
-                // Preserve the authoritative project for save/export; a partial frame must not be edited further.
-                renderValid=false;
+                // Validation/snap failures happen before any pixels are touched, so rollback is enough and the editor stays usable.
+                // Once rendering starts, a thrown exception can leave a partial frame/graph mutation; require reload in that case.
+                if(renderStarted) renderValid=false;
                 throw error;
             }
         });
