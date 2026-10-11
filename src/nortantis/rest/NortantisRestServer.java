@@ -100,6 +100,11 @@ public class NortantisRestServer
 	private static final String PATCH_PIPELINE_LOG_PREFIX = "[nortantis-patch-pipeline]";
 	private static final ConcurrentHashMap<String, Boolean> SERVICE_LOGGING = new ConcurrentHashMap<>();
 	private static final ConcurrentHashMap<String, EditorSession> EDITOR_SESSIONS = new ConcurrentHashMap<>();
+	private static int maxRequestBytes = 15000000;
+	private static int maxEditorSessions = 8;
+	private static long sessionTtlMillis = 900000;
+	private static final ConcurrentHashMap<String, Long> SESSION_TIMES = new ConcurrentHashMap<>();
+	private static final java.util.concurrent.Semaphore API_PERMIT = new java.util.concurrent.Semaphore(1);
 	private static final double DEFAULT_BROWSER_RESOLUTION_PERCENT = 80.0;
 	private static double browserResolutionPercent = DEFAULT_BROWSER_RESOLUTION_PERCENT;
 
@@ -122,13 +127,52 @@ public class NortantisRestServer
 		HttpServer server = HttpServer.create(new InetSocketAddress(port), 0);
 		server.createContext("/editor", NortantisRestServer::editor);
 		server.createContext("/health", NortantisRestServer::health);
-		server.createContext("/api/editor/session/open-stream", NortantisRestServer::editorSessionOpenStream);
-		server.createContext("/api/editor/session/project", NortantisRestServer::editorSessionProject);
-		server.createContext("/api/editor/session/generate-stream", NortantisRestServer::editorSessionGenerateStream);
-		server.createContext("/api/projects/default", NortantisRestServer::defaultProject);
-		server.createContext("/api/projects/export", NortantisRestServer::exportProject);
+		server.createContext("/api/editor/session/open-stream", exchange -> boundedApi(exchange, NortantisRestServer::editorSessionOpenStream));
+		server.createContext("/api/editor/session/project", exchange -> boundedApi(exchange, NortantisRestServer::editorSessionProject));
+		server.createContext("/api/editor/session/generate-stream", exchange -> boundedApi(exchange, NortantisRestServer::editorSessionGenerateStream));
+		server.createContext("/api/projects/default", exchange -> boundedApi(exchange, NortantisRestServer::defaultProject));
+		server.createContext("/api/projects/export", exchange -> boundedApi(exchange, NortantisRestServer::exportProject));
+		server.setExecutor(new java.util.concurrent.ThreadPoolExecutor(4, 4, 0L, java.util.concurrent.TimeUnit.MILLISECONDS,
+				new java.util.concurrent.ArrayBlockingQueue<Runnable>(16), new java.util.concurrent.ThreadPoolExecutor.AbortPolicy()));
 		server.start();
 		System.out.println("Nortantis REST server listening on " + port);
+	}
+
+
+	private static void boundedApi(HttpExchange exchange, com.sun.net.httpserver.HttpHandler handler) throws IOException
+	{
+		if (!API_PERMIT.tryAcquire())
+		{
+			send(exchange, 429, "application/json", "{\"ok\":false,\"error\":\"busy\"}".getBytes(StandardCharsets.UTF_8));
+			return;
+		}
+		try
+		{
+			long now = System.currentTimeMillis();
+			for (String id : EDITOR_SESSIONS.keySet())
+			{
+				if (now - SESSION_TIMES.getOrDefault(id, 0L) >= sessionTtlMillis) removeEditorSession(id);
+			}
+			handler.handle(exchange);
+		}
+		finally
+		{
+			API_PERMIT.release();
+		}
+	}
+
+	private static void removeEditorSession(String id)
+	{
+		EditorSession removed = EDITOR_SESSIONS.remove(id);
+		SESSION_TIMES.remove(id);
+		if (removed != null) removed.close();
+	}
+
+	private static byte[] boundedRequestBody(HttpExchange exchange) throws IOException
+	{
+		byte[] body = exchange.getRequestBody().readNBytes(maxRequestBytes + 1);
+		if (body.length > maxRequestBytes) throw new IOException("Request body exceeds limit");
+		return body;
 	}
 
 	private static void editor(HttpExchange exchange) throws IOException
@@ -247,7 +291,6 @@ public class NortantisRestServer
 
 		exchange.getResponseHeaders().set("Content-Type", "text/event-stream; charset=utf-8");
 		exchange.getResponseHeaders().set("Cache-Control", "no-store");
-		exchange.getResponseHeaders().set("Access-Control-Allow-Origin", "*");
 		exchange.sendResponseHeaders(200, 0);
 		Path project = Files.createTempFile("nortantis-editor-open-stream-", MapSettings.fileExtensionWithDot);
 		long startedAt = System.nanoTime();
@@ -318,6 +361,7 @@ public class NortantisRestServer
 				toolLog(ToolLog.SAVE_EXPORT, "serialize:start", "operationId", operationId, "projectId", sessionId);
 			}
 			EditorSession session = sessionId == null ? null : EDITOR_SESSIONS.get(sessionId);
+   if (session != null) SESSION_TIMES.put(sessionId, System.currentTimeMillis());
 			if (session == null)
 			{
 				throw new IllegalArgumentException("Missing editor session");
@@ -520,7 +564,6 @@ public class NortantisRestServer
 
 		exchange.getResponseHeaders().set("Content-Type", "text/event-stream; charset=utf-8");
 		exchange.getResponseHeaders().set("Cache-Control", "no-store");
-		exchange.getResponseHeaders().set("Access-Control-Allow-Origin", "*");
 		exchange.sendResponseHeaders(200, 0);
 		Path project = Files.createTempFile("nortantis-editor-generate-", MapSettings.fileExtensionWithDot);
 		try (OutputStream output = exchange.getResponseBody())
@@ -618,7 +661,7 @@ public class NortantisRestServer
 
 	private static JSONObject readJsonBody(HttpExchange exchange) throws Exception
 	{
-		byte[] body = exchange.getRequestBody().readAllBytes();
+		byte[] body = boundedRequestBody(exchange);
 		if (body.length == 0)
 		{
 			return new JSONObject();
@@ -681,7 +724,7 @@ public class NortantisRestServer
 		Path image = Files.createTempFile("nortantis-export-", exportFormat.extension);
 		try
 		{
-			byte[] projectBytes = exchange.getRequestBody().readAllBytes();
+			byte[] projectBytes = boundedRequestBody(exchange);
 			if (isToolLoggingEnabled(ToolLog.SAVE_EXPORT))
 			{
 				toolLog(ToolLog.SAVE_EXPORT, "render:start", "operationId", operationId, "format", exportFormat.extension.substring(1), "projectBytes", projectBytes.length);
@@ -940,7 +983,7 @@ public class NortantisRestServer
 		long startedAt = System.nanoTime();
 		try
 		{
-			byte[] body = exchange.getRequestBody().readAllBytes();
+			byte[] body = boundedRequestBody(exchange);
 			if (exchange.getRequestURI().getPath().startsWith("/api/editor/"))
 			{
 				JSONObject input = body.length == 0 ? new JSONObject() : (JSONObject) new JSONParser().parse(new String(body, StandardCharsets.UTF_8));
@@ -999,7 +1042,7 @@ public class NortantisRestServer
 		long startedAt = System.nanoTime();
 		try
 		{
-			byte[] body = exchange.getRequestBody().readAllBytes();
+			byte[] body = boundedRequestBody(exchange);
 			MapSettings settings;
 			IconType type;
 			String group;
@@ -1273,7 +1316,6 @@ public class NortantisRestServer
 	private static void send(HttpExchange exchange, int status, String contentType, byte[] body) throws IOException
 	{
 		exchange.getResponseHeaders().set("Content-Type", contentType);
-		exchange.getResponseHeaders().set("Access-Control-Allow-Origin", "*");
 		exchange.getResponseHeaders().set("Access-Control-Allow-Headers", "Content-Type, X-Nortantis-Session-Id, X-Nortantis-Max-Dimension, X-Nortantis-Export-Format, X-Nortantis-Map-Title-Base64, X-Nortantis-Icon-Type, X-Nortantis-Icon-Group, X-Nortantis-Icon-Name, X-Nortantis-History-Group");
 		exchange.getResponseHeaders().set("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
 		exchange.sendResponseHeaders(status, body.length);
@@ -1394,6 +1436,12 @@ public class NortantisRestServer
 		{
 			settings.edits.initializeRegionEdits(mapParts.graph.regions.values());
 		}
+		if (!EDITOR_SESSIONS.containsKey(sessionId) && EDITOR_SESSIONS.size() >= maxEditorSessions)
+		{
+			String oldest = SESSION_TIMES.entrySet().stream().min(java.util.Map.Entry.comparingByValue()).map(java.util.Map.Entry::getKey).orElse(null);
+			if (oldest != null) removeEditorSession(oldest);
+		}
+		SESSION_TIMES.put(sessionId, System.currentTimeMillis());
 		EditorSession previous = EDITOR_SESSIONS.put(sessionId, new EditorSession(settings, mapParts, map, maxDimensions));
 		if (previous != null)
 		{
@@ -1814,6 +1862,10 @@ public class NortantisRestServer
 		try
 		{
 			JSONObject root = (JSONObject) new JSONParser().parse(Files.readString(path, StandardCharsets.UTF_8));
+			JSONObject limits = root.get("security") instanceof JSONObject ? (JSONObject) root.get("security") : new JSONObject();
+			maxRequestBytes = Math.max(1024, Math.min(20000000, ((Number) (limits.get("maxRequestBytes") instanceof Number ? limits.get("maxRequestBytes") : 15000000)).intValue()));
+			maxEditorSessions = Math.max(1, Math.min(16, ((Number) (limits.get("maxEditorSessions") instanceof Number ? limits.get("maxEditorSessions") : 8)).intValue()));
+			sessionTtlMillis = Math.max(60000L, ((Number) (limits.get("sessionTtlMillis") instanceof Number ? limits.get("sessionTtlMillis") : 900000)).longValue());
 			JSONObject rendering = root.get("rendering") instanceof JSONObject ? (JSONObject) root.get("rendering") : new JSONObject();
 			Object configuredPercent = rendering.get("browserResolutionPercent");
 			if (configuredPercent instanceof Number)

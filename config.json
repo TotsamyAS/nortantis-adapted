@@ -2,7 +2,6 @@
 	"rendering": {
 		"browserResolutionPercent": 80
 	},
-
 	"logging": {
 		"BRUSH_LOGGING": false,
 		"BORDERS_LOGGING": false,
@@ -16,10 +15,14 @@
 		"PROJECTS_LOGGING": false,
 		"SAVE_EXPORT_LOGGING": false,
 		"ASSETS_LOGGING": false,
-
 		"TOPOLOGY_LOGGING": true,
 		"OPTIMISTIC_RENDER_LOGGING": true,
 		"GESTURE_BATCH_LOGGING": true,
 		"PATCH_PIPELINE_LOGGING": true
+	},
+	"security": {
+		"maxRequestBytes": 15000000,
+		"maxEditorSessions": 8,
+		"sessionTtlMillis": 900000
 	}
 }
