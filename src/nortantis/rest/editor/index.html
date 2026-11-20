@@ -191,6 +191,10 @@
 				<div id="emptyWorkspace" class="workspace-empty">
 					<strong data-label="emptyWorkspaceTitle"></strong
 					><span data-label="emptyWorkspaceText"></span>
+					<button id="openGeneration" class="ui-button primary" type="button">
+						<svg><use href="#icon-sparkles" /></svg
+						><span data-label="openGeneration"></span>
+					</button>
 				</div>
 				<div
 					id="loading"
@@ -380,16 +384,36 @@
 					<section class="tool-view" data-tool-panel="generation">
 						<h2 data-label="generation"></h2>
 						<p class="muted" data-label="generationHint"></p>
+						<label class="field">
+							<span data-label="mapSize"></span>
+							<select id="generationSize">
+								<option value="1024" data-label="generationSizeSmall"></option>
+								<option value="2048" data-label="generationSizeMedium" selected></option>
+								<option value="4096" data-label="generationSizeLarge"></option>
+							</select>
+						</label>
+						<label class="field">
+							<span data-label="regionCount"></span>
+							<input
+								id="regionCount"
+								type="number"
+								min="2"
+								max="20"
+								step="1"
+								value="3"
+								inputmode="numeric"
+							/>
+						</label>
 						<div class="button-stack">
 							<button
 								id="generateMap"
-								class="ui-button primary"
+								class="ui-button primary full-width"
 								type="button"
 								data-label="generateMap"
 							></button>
 							<button
 								id="generateBlank"
-								class="ui-button"
+								class="ui-button full-width"
 								type="button"
 								data-label="generateBlank"
 							></button>
@@ -715,47 +739,6 @@
 						type="submit"
 						data-label="renameProjectConfirm"
 					></button>
-				</div>
-			</form>
-		</dialog>
-
-		<dialog id="generationDialog" class="editor-dialog">
-			<form method="dialog" class="dialog-card">
-				<header>
-					<h2 id="generationDialogTitle"></h2>
-					<button class="dialog-close" value="cancel" data-label-aria="close" aria-label="">
-						×
-					</button>
-				</header>
-				<p class="muted" data-label="generationModalHint"></p>
-				<div id="regionCountOptions" class="generation-options">
-					<label class="toggle-row">
-						<input id="customRegionCount" type="checkbox" />
-						<span data-label="customRegionCount"></span>
-					</label>
-					<label id="regionCountField" class="field" hidden>
-						<span data-label="regionCount"></span>
-						<input
-							id="regionCount"
-							type="number"
-							min="2"
-							max="20"
-							step="1"
-							value="3"
-							inputmode="numeric"
-						/>
-					</label>
-				</div>
-				<div class="size-grid">
-					<button type="button" data-generation-size="1024">
-						<strong>1024 × 1024</strong><span data-label="smallMap"></span>
-					</button>
-					<button type="button" data-generation-size="2048">
-						<strong>2048 × 2048</strong><span data-label="mediumMap"></span>
-					</button>
-					<button type="button" data-generation-size="4096">
-						<strong>4096 × 4096</strong><span data-label="largeMap"></span>
-					</button>
 				</div>
 			</form>
 		</dialog>

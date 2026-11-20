@@ -1597,9 +1597,10 @@ public final class EditorCommands
 
 	public static boolean isLandComponentFullyInsideLasso(MapSettings settings, WorldGraph graph, Set<Center> component, List<Point> closedLasso)
 	{
+		double tolerance = Math.max(2.0, Math.min(8.0, averageNeighborDistance(graph) * 0.18));
 		for (Center center : component)
 		{
-			if (!isPointInsidePolygon(center.loc, closedLasso))
+			if (!isPointInsideOrNearPolygon(center.loc, closedLasso, tolerance))
 			{
 				return false;
 			}
@@ -1631,7 +1632,7 @@ public final class EditorCommands
 				}
 				for (Point point : coastline)
 				{
-					if (!isPointInsidePolygon(point, closedLasso))
+					if (!isPointInsideOrNearPolygon(point, closedLasso, tolerance))
 					{
 						return false;
 					}
@@ -1645,6 +1646,11 @@ public final class EditorCommands
 	{
 		CenterEdit edit = settings.edits.centerEdits.get(center.index);
 		return edit != null ? edit.isWater : center.isWater;
+	}
+
+	public static boolean isPointInsideOrNearPolygon(Point point, List<Point> closedPolygon, double tolerance)
+	{
+		return isPointInsidePolygon(point, closedPolygon) || distanceToLine(point, closedPolygon) <= tolerance;
 	}
 
 	public static boolean isPointInsidePolygon(Point point, List<Point> closedPolygon)
@@ -2092,6 +2098,105 @@ public final class EditorCommands
 						graph.centers.get(right.index).loc.distanceTo(point)))
 				.map(edit -> edit.regionId)
 				.orElse(null);
+	}
+
+	/**
+	 * Resolves the region a land brush stroke should extend. Blank maps deliberately start with every center as water and no center-level
+	 * region assignment, so the first user-painted land would otherwise remain regionless forever. Region tools (paint/boundary) operate on
+	 * region ids, therefore the first non-empty land stroke must bootstrap a region. Later strokes keep the existing nearest-region behavior.
+	 */
+	public static Integer findOrCreateLandRegionId(MapSettings settings, WorldGraph graph, Point point, Set<Center> selected)
+	{
+		Integer existing = findNearestRegionId(settings, graph, point);
+		if (existing != null || selected == null || selected.isEmpty())
+		{
+			return existing;
+		}
+
+		ensureEdits(settings);
+		int regionId = createNewRegionId(settings, graph);
+		nortantis.platform.Color color = settings.regionBaseColor != null ? settings.regionBaseColor : settings.landColor;
+		settings.edits.regionEdits.put(regionId, new RegionEdit(regionId, color));
+		if (isBrushLoggingEnabled())
+		{
+			brushLog("land-region:created", "regionId", regionId, "selectedCenters", selected.size());
+		}
+		return regionId;
+	}
+
+	/**
+	 * Repairs projects produced by the blank-map workflow before land strokes started bootstrapping regions. Those projects can contain
+	 * perfectly valid land centers whose CenterEdit.regionId is null; region paint and boundary tools cannot operate on such centers.
+	 * Assign one region id to each connected component of regionless land while preserving every terrain/icon/tree edit.
+	 */
+	public static int ensureRegionsForUnassignedLand(MapSettings settings, WorldGraph graph)
+	{
+		ensureEdits(settings);
+		Set<Center> remaining = new HashSet<>();
+		for (Center center : graph.centers)
+		{
+			CenterEdit edit = settings.edits.centerEdits.get(center.index);
+			boolean isWater = edit != null ? edit.isWater : center.isWater;
+			// Center.region can be regenerated from the underlying random graph after a reload even when a manually painted blank-map center
+			// never received a persisted region id. CenterEdit is the project source of truth here: repair every edited land center whose
+			// persisted regionId is still null, regardless of a transient generated Center.region value.
+			boolean hasPersistedRegion = edit != null ? edit.regionId != null : center.region != null;
+			if (!isWater && !hasPersistedRegion)
+			{
+				remaining.add(center);
+			}
+		}
+
+		int repairedComponents = 0;
+		int repairedCenters = 0;
+		while (!remaining.isEmpty())
+		{
+			Center start = remaining.iterator().next();
+			Set<Center> component = new HashSet<>();
+			ArrayDeque<Center> queue = new ArrayDeque<>();
+			queue.add(start);
+			while (!queue.isEmpty())
+			{
+				Center current = queue.removeFirst();
+				if (!remaining.remove(current))
+				{
+					continue;
+				}
+				component.add(current);
+				for (Center neighbor : current.neighbors)
+				{
+					if (remaining.contains(neighbor))
+					{
+						queue.addLast(neighbor);
+					}
+				}
+			}
+
+			if (component.isEmpty())
+			{
+				continue;
+			}
+			int regionId = createNewRegionId(settings, graph);
+			nortantis.platform.Color color = settings.regionBaseColor != null ? settings.regionBaseColor : settings.landColor;
+			settings.edits.regionEdits.put(regionId, new RegionEdit(regionId, color));
+			for (Center center : component)
+			{
+				CenterEdit edit = settings.edits.centerEdits.get(center.index);
+				if (edit == null)
+				{
+					edit = new CenterEdit(center.index, center.isWater, center.isLake, null, null, null);
+				}
+				settings.edits.centerEdits.put(center.index, edit.copyWithRegionId(regionId));
+			}
+			repairedComponents++;
+			repairedCenters += component.size();
+		}
+
+		if (repairedCenters > 0 && isBrushLoggingEnabled())
+		{
+			brushLog("land-region:repaired", "components", repairedComponents, "centers", repairedCenters);
+		}
+		return repairedCenters;
 	}
 
 
@@ -2642,7 +2747,15 @@ public final class EditorCommands
 			Point point = new Point(commandPoint.x * resolution - borderPadding, commandPoint.y * resolution - borderPadding);
 			Set<Center> selected = selectCentersForBrush(session.mapParts.graph, point, radius);
 			selectionCount += selected.size();
-			Integer regionIdToExpand = "land".equals(mode) ? findNearestRegionId(session.settings, session.mapParts.graph, point) : null;
+			Integer regionIdToExpand = "land".equals(mode) ? findOrCreateLandRegionId(session.settings, session.mapParts.graph, point, selected) : null;
+			if (!sharedSettings && regionIdToExpand != null && !persistedSettings.edits.regionEdits.containsKey(regionIdToExpand))
+			{
+				RegionEdit source = session.settings.edits.regionEdits.get(regionIdToExpand);
+				if (source != null)
+				{
+					persistedSettings.edits.regionEdits.put(regionIdToExpand, source.deepCopy());
+				}
+			}
 			for (Center center : selected)
 			{
 				changedIds.add(center.index);
