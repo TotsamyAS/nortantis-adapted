@@ -1922,7 +1922,7 @@
 	}
 
 	async function openProject(data) {
-		if (!data?.projectId || !data?.projectBase64) return;
+		if (!data?.projectId) return;
 		const workspaceRequestId = ++state.workspaceRequestId;
 		window.clearTimeout(pathPreviewTimer);
 		pathPreviewVersion += 1;
@@ -1946,6 +1946,13 @@
 		state.pathPreviewEdges = [];
 		emptyWorkspace.hidden = true;
 		renderHostState();
+		if (!data.projectBase64) {
+			hideLoading();
+			wasmRuntime.synced = false;
+			wasmRuntime.openPromise = null;
+			openGenerationDialog(false);
+			return;
+		}
 		showLoading(label('loadingProject'), label('opening'), 8);
 		let previewReady = Promise.resolve();
 		let browserProjectBase64 = null;
