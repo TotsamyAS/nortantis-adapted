@@ -3387,6 +3387,7 @@
 	});
 	window.addEventListener('message', (event) => {
 		if (event.source !== parent || !event.data || typeof event.data !== 'object') return;
+		if (event.data.type === 'nortantis:close') { clearWorkspace(); hideLoading(); }
 		if (event.data.type === 'nortantis:host-state') {
 			applyTheme(event.data.theme, { persist: false });
 			state.host = { ...state.host, ...event.data.state };
@@ -3399,7 +3400,7 @@
 			if (activeProject) state.projectName = activeProject.name;
 			renderHostState();
 			void applyLocale(event.data.locale).then(() => {
-				if (!state.host.projects.length && state.sessionId) clearWorkspace();
+				if (state.sessionId && !state.host.projects.some(project => project.id === state.sessionId)) clearWorkspace();
 				else if (!state.host.projects.length) emptyWorkspace.hidden = false;
 			});
 		}
