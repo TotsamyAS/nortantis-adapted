@@ -1,8 +1,9 @@
 'use strict';
 
 const LOG_PREFIX = '[nortantis-teavm-worker]';
-const RUNTIME_URL = '/editor/wasm/nortantis-editor.wasm-runtime.js';
-const WASM_URL = '/editor/wasm/nortantis-editor.wasm';
+const assetRoot = new URL('.', self.location.href).pathname;
+const RUNTIME_URL = `${assetRoot}wasm/nortantis-editor.wasm-runtime.js`;
+const WASM_URL = `${assetRoot}wasm/nortantis-editor.wasm`;
 let runtimePromise;
 let resourcesPromise;
 let capabilities;
@@ -32,7 +33,7 @@ async function runtime() {
 }
 async function resources(java) {
     if (!resourcesPromise) resourcesPromise = (async () => {
-        const response = await fetch('/editor/assets/manifest.txt');
+        const response = await fetch(`${assetRoot}assets/manifest.txt`);
         if (!response.ok) throw new Error(`Asset manifest: HTTP ${response.status}`);
         const manifest = await response.text();
         java.installResource('assets/manifest.txt', new TextEncoder().encode(manifest));
@@ -44,7 +45,7 @@ async function resources(java) {
                 const path = paths[next++];
                 if (!path.startsWith('assets/') || path.split('/').some(part => part === '..' || part === '.') || path.includes('\\'))
                     throw new Error('Invalid asset path');
-                const asset = await fetch('/editor/' + path.split('/').map(encodeURIComponent).join('/'));
+                const asset = await fetch(assetRoot + path.split('/').map(encodeURIComponent).join('/'));
                 if (!asset.ok) throw new Error(`Asset ${path}: HTTP ${asset.status}`);
                 java.installResource(path, new Uint8Array(await asset.arrayBuffer()));
             }
@@ -59,17 +60,17 @@ function transferableCopy(bytes) {
     if (ArrayBuffer.isView(bytes)) return new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength).slice().buffer;
     throw new Error('Unexpected Wasm byte buffer');
 }
-async function handle(op, payload) {
+async function handle(op, payload, reportProgress) {
     const {exports: java} = await runtime();
     if (op === 'init') {
-        // Initialization starts when the editor mounts, overlapping the server's initial render.
+        // Initialization starts when the editor mounts so projects can reuse the loaded resources.
         await resources(java);
         return {capabilities};
     }
     if (op === 'openProject') {
         sessionId = null;
         await resources(java);
-        const result = await java.openProject(new Uint8Array(payload.projectBytes), payload.projectResolution || 0);
+        const result = await java.openProject(new Uint8Array(payload.projectBytes), payload.projectResolution || 0, reportProgress);
         sessionId = payload.sessionId;
         return result;
     }
@@ -96,7 +97,7 @@ async function processQueue() {
         const {id, op, payload} = operationQueue.shift() || previewQueue.shift();
         const startedAt = performance.now();
         try {
-            const result = await handle(op, payload);
+            const result = await handle(op, payload, phase => self.postMessage({id, phase}));
             const transfer = [];
             if (result.rgba && ArrayBuffer.isView(result.rgba)) {
                 // WasmImage.rgba returns fresh getImageData storage, never Wasm memory.

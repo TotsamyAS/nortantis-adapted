@@ -54,7 +54,12 @@ public final class NortantisWasmEntrypoint
     @JSBody(params="message",script="console.error('[nortantis-teavm-java] ' + message);")
     private static native void reportJavaError(String message);
 
-    @JSExport public static JSPromise<JSObject> openProject(byte[] bytes,double projectResolution) {
+    @JSFunctor
+    public interface OpenProgress extends JSObject {
+        void report(String phase);
+    }
+
+    @JSExport public static JSPromise<JSObject> openProject(byte[] bytes,double projectResolution,OpenProgress progress) {
         return callAsync(() -> {
             initialize();
             if(bytes == null || bytes.length == 0) throw new IllegalArgumentException("Empty project");
@@ -62,22 +67,26 @@ public final class NortantisWasmEntrypoint
             // separately so save/export serializes the original quality setting instead of persisting the browser performance knob.
             MapSettings settings=MapSettings.fromJsonWithoutPostLoadConversions(new String(bytes,StandardCharsets.UTF_8));
             canonicalProjectResolution=Double.isFinite(projectResolution) && projectResolution > 0.0 ? projectResolution : settings.resolution;
-            EditorSession next=createSession(settings,null);
+            EditorSession next=createSession(settings,null,message -> {
+                String phase=MapCreator.progressPhaseKey(message);
+                if(progress!=null && phase!=null) progress.report(phase);
+            });
             if(session!=null) session.close();
             session=next;
             renderValid=true;
             return result(fullBounds(),true,true);
         });
     }
-    private static EditorSession createSession(MapSettings settings,Dimension dimensions) {
+    private static EditorSession createSession(MapSettings settings,Dimension dimensions,java.util.function.Consumer<String> progress) {
         MapParts parts=new MapParts();
         try {
-            MapCreator creator=new MapCreator();
+            MapCreator creator=new MapCreator(progress);
             creator.overrideMemoryMode(true);
             creator.cacheMapBeforeAddingTextInLowMemoryMode(true);
             Image map=creator.createMap(settings,dimensions,parts);
             ensureEdits(settings);
             if(!settings.edits.isInitialized()) settings.edits.initializeCenterEdits(parts.graph.centers);
+            settings.edits.hasIconEdits=true;
             if(settings.edits.regionEdits.isEmpty()) settings.edits.initializeRegionEdits(parts.graph.regions.values());
             // Older blank-map sessions could contain user-painted land with no regionId. Repair that project state when the Worker takes
             // ownership so region paint/boundary tools work immediately after reopening the project.
@@ -119,7 +128,7 @@ public final class NortantisWasmEntrypoint
                 IntRectangle bounds=null;
                 if(firstRegionPaint) {
                     renderStarted=true;
-                    EditorSession next=createSession(settings,session.maxDimensions);
+                    EditorSession next=createSession(settings,session.maxDimensions,null);
                     next.copyHistoryFrom(session);
                     session.close(); session=next;
                     bounds=fullBounds();

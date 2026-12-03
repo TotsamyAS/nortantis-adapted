@@ -62,16 +62,21 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.InputStreamReader;
 import java.net.InetSocketAddress;
+import java.net.URISyntaxException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.charset.StandardCharsets;
+import java.security.DigestInputStream;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.ArrayDeque;
 import java.util.Base64;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -101,6 +106,7 @@ public class NortantisRestServer
 	private static final ConcurrentHashMap<String, Boolean> SERVICE_LOGGING = new ConcurrentHashMap<>();
 	private static final ConcurrentHashMap<String, EditorSession> EDITOR_SESSIONS = new ConcurrentHashMap<>();
 	private static final double DEFAULT_BROWSER_RESOLUTION_PERCENT = 80.0;
+	private static final String EDITOR_ASSET_BASE = editorAssetBase();
 	private static double browserResolutionPercent = DEFAULT_BROWSER_RESOLUTION_PERCENT;
 
 	public static void main(String[] args) throws IOException
@@ -131,6 +137,28 @@ public class NortantisRestServer
 		System.out.println("Nortantis REST server listening on " + port);
 	}
 
+	private static String editorAssetBase()
+	{
+		try
+		{
+			Path artifact = Path.of(NortantisRestServer.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+			if (Files.isRegularFile(artifact))
+			{
+				MessageDigest digest = MessageDigest.getInstance("SHA-256");
+				try (DigestInputStream stream = new DigestInputStream(Files.newInputStream(artifact), digest))
+				{
+					stream.transferTo(OutputStream.nullOutputStream());
+				}
+				return "/editor/v/" + HexFormat.of().formatHex(digest.digest());
+			}
+		}
+		catch (IOException | URISyntaxException | NoSuchAlgorithmException ex)
+		{
+			System.err.println("[nortantis-assets-service] Could not version editor assets: " + ex.getMessage());
+		}
+		return "/editor";
+	}
+
 	private static void editor(HttpExchange exchange) throws IOException
 	{
 		if (!exchange.getRequestMethod().equals("GET"))
@@ -139,6 +167,16 @@ public class NortantisRestServer
 			return;
 		}
 		String path = exchange.getRequestURI().getPath();
+		boolean versioned = path.startsWith("/editor/v/");
+		if (versioned)
+		{
+			if (EDITOR_ASSET_BASE.equals("/editor") || !path.startsWith(EDITOR_ASSET_BASE + "/"))
+			{
+				send(exchange, 404, "application/json", "{\"ok\":false,\"error\":\"notFound\"}".getBytes(StandardCharsets.UTF_8));
+				return;
+			}
+			path = "/editor" + path.substring(EDITOR_ASSET_BASE.length());
+		}
 		String resource;
 		String contentType;
 		if ("/editor".equals(path) || "/editor/".equals(path))
@@ -214,8 +252,14 @@ public class NortantisRestServer
 				send(exchange, 500, "application/json", "{\"ok\":false,\"error\":\"editorAssetMissing\"}".getBytes(StandardCharsets.UTF_8));
 				return;
 			}
-			exchange.getResponseHeaders().set("Cache-Control", "no-store");
-			send(exchange, 200, contentType, input.readAllBytes());
+			byte[] body = input.readAllBytes();
+			boolean editorShell = contentType.startsWith("text/html");
+			if (editorShell)
+			{
+				body = new String(body, StandardCharsets.UTF_8).replace("__EDITOR_ASSET_BASE__", EDITOR_ASSET_BASE).getBytes(StandardCharsets.UTF_8);
+			}
+			exchange.getResponseHeaders().set("Cache-Control", versioned && !editorShell ? "public, max-age=31536000, immutable" : "no-store");
+			send(exchange, 200, contentType, body);
 		}
 	}
 
@@ -249,38 +293,28 @@ public class NortantisRestServer
 		exchange.getResponseHeaders().set("Cache-Control", "no-store");
 		exchange.getResponseHeaders().set("Access-Control-Allow-Origin", "*");
 		exchange.sendResponseHeaders(200, 0);
-		Path project = Files.createTempFile("nortantis-editor-open-stream-", MapSettings.fileExtensionWithDot);
 		long startedAt = System.nanoTime();
 		try (OutputStream output = exchange.getResponseBody())
 		{
 			SseEmitter emitter = new SseEmitter(output);
 			try
 			{
-				Files.write(project, Base64.getDecoder().decode(projectBase64));
+				byte[] projectBytes = Base64.getDecoder().decode(projectBase64);
 				if (isToolLoggingEnabled(ToolLog.PROJECTS))
 				{
-					toolLog(ToolLog.PROJECTS, "session-open-stream:start", "sessionId", sessionId, "projectBytes", Files.size(project));
+					toolLog(ToolLog.PROJECTS, "session-open-stream:start", "sessionId", sessionId, "projectBytes", projectBytes.length);
 				}
-				MapSettings settings = new MapSettings(project.toString());
+				MapSettings settings = MapSettings.fromJson(new String(projectBytes, StandardCharsets.UTF_8));
+				ensureEdits(settings);
 				double projectResolution = settings.resolution;
-				Dimension maxDimensions = readMaxDimensions(input);
-				MapParts mapParts = new MapParts();
-				Image image = new MapCreator(message -> emitGenerationPhase(emitter, message)).createMap(settings, maxDimensions, mapParts);
-				storeEditorSession(sessionId, settings, mapParts, image, maxDimensions);
-				EditorSession session = EDITOR_SESSIONS.get(sessionId);
-
-				// createMap(maxDimensions) intentionally mutates settings.resolution for the REST preview. Keep that cheap preview, but send the
-				// browser a separate project copy whose resolution is scaled by rendering.browserResolutionPercent. The original project resolution is
-				// returned separately and restored by TeaVM only when serializing save/export.
-				MapSettings browserSettings = session.settings.deepCopy();
-				browserSettings.resolution = browserResolution(projectResolution);
-				String browserProjectBase64 = Base64.getEncoder().encodeToString(browserSettings.toJsonString().getBytes(StandardCharsets.UTF_8));
-				emitter.send("result", "{\"previewBase64\":\"" + imageToBase64(image, ".png") + "\",\"projectBase64\":\"" + browserProjectBase64 + "\",\"projectResolution\":"
-						+ projectResolution + ",\"browserResolution\":" + browserSettings.resolution + ",\"metadata\":" + sessionMetadataJson(session) + "}");
+				settings.resolution = browserResolution(projectResolution);
+				String browserProjectBase64 = Base64.getEncoder().encodeToString(settings.toJsonString().getBytes(StandardCharsets.UTF_8));
+				emitter.send("result", "{\"projectBase64\":\"" + browserProjectBase64 + "\",\"projectResolution\":" + projectResolution
+						+ ",\"browserResolution\":" + settings.resolution + ",\"metadata\":{\"logging\":" + clientLoggingJson() + "}}");
 				emitter.send("done", "{}");
 				if (isToolLoggingEnabled(ToolLog.PROJECTS))
 				{
-					toolLog(ToolLog.PROJECTS, "session-open-stream:success", "sessionId", sessionId, "durationMs", elapsedMs(startedAt), "mapWidth", image.getWidth(), "mapHeight", image.getHeight());
+					toolLog(ToolLog.PROJECTS, "session-open-stream:success", "sessionId", sessionId, "durationMs", elapsedMs(startedAt));
 				}
 			}
 			catch (Exception ex)
@@ -291,10 +325,6 @@ public class NortantisRestServer
 				}
 				emitter.send("error", "{\"error\":\"" + escape(ex.getMessage()) + "\"}");
 			}
-		}
-		finally
-		{
-			Files.deleteIfExists(project);
 		}
 	}
 
@@ -1995,7 +2025,7 @@ public class NortantisRestServer
 	private static void emitGenerationPhase(SseEmitter emitter, String message)
 	{
 		String normalized = message == null ? "" : message.trim();
-		String key = generationPhaseKey(normalized);
+		String key = MapCreator.progressPhaseKey(normalized);
 		if (key == null)
 		{
 			return;
@@ -2008,34 +2038,6 @@ public class NortantisRestServer
 		{
 			throw new IllegalStateException("Generation progress stream closed", ex);
 		}
-	}
-
-	private static String generationPhaseKey(String message)
-	{
-		if (message.startsWith("Creating the map")) return "creatingMap";
-		if (message.startsWith("Using low memory")) return "lowMemory";
-		if (message.startsWith("Generating the background image")) return "backgroundImage";
-		if (message.startsWith("Creating the graph")) return "graph";
-		if (message.startsWith("Adding icons")) return "icons";
-		if (message.startsWith("Adding mountains and hills")) return "mountains";
-		if (message.startsWith("Adding sand dunes")) return "dunes";
-		if (message.startsWith("Adding trees")) return "trees";
-		if (message.startsWith("Adding cities")) return "cities";
-		if (message.startsWith("Adding land")) return "land";
-		if (message.startsWith("Darkening land near shores")) return "shores";
-		if (message.startsWith("Adding rivers")) return "rivers";
-		if (message.startsWith("Drawing ocean")) return "ocean";
-		if (message.startsWith("Adding waves") || message.startsWith("Adding shading to ocean")) return "waves";
-		if (message.startsWith("Adding roads") || message.startsWith("Drawing roads")) return "roads";
-		if (message.startsWith("Drawing all icons")) return "drawIcons";
-		if (message.startsWith("Adding text")) return "text";
-		if (message.startsWith("Adding border")) return "border";
-		if (message.startsWith("Adding grunge")) return "grunge";
-		if (message.startsWith("Starting job to create grunge")) return "grungeJob";
-		if (message.startsWith("Starting job to create frayed edges")) return "frayedEdgesJob";
-		if (message.startsWith("Adding frayed edges")) return "frayedEdges";
-		if (message.startsWith("Done creating map")) return "done";
-		return null;
 	}
 
 }

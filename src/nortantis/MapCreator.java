@@ -84,6 +84,34 @@ public class MapCreator implements WarningLogger
 		}
 	}
 
+	public static String progressPhaseKey(String message)
+	{
+		if (message.startsWith("Creating the map")) return "creatingMap";
+		if (message.startsWith("Using low memory")) return "lowMemory";
+		if (message.startsWith("Generating the background image")) return "backgroundImage";
+		if (message.startsWith("Creating the graph")) return "graph";
+		if (message.startsWith("Adding icons")) return "icons";
+		if (message.startsWith("Adding mountains and hills")) return "mountains";
+		if (message.startsWith("Adding sand dunes")) return "dunes";
+		if (message.startsWith("Adding trees")) return "trees";
+		if (message.startsWith("Adding cities")) return "cities";
+		if (message.startsWith("Adding land")) return "land";
+		if (message.startsWith("Darkening land near shores")) return "shores";
+		if (message.startsWith("Adding rivers")) return "rivers";
+		if (message.startsWith("Drawing ocean")) return "ocean";
+		if (message.startsWith("Adding waves") || message.startsWith("Adding shading to ocean")) return "waves";
+		if (message.startsWith("Adding roads") || message.startsWith("Drawing roads")) return "roads";
+		if (message.startsWith("Drawing all icons")) return "drawIcons";
+		if (message.startsWith("Adding text")) return "text";
+		if (message.startsWith("Adding border")) return "border";
+		if (message.startsWith("Adding grunge")) return "grunge";
+		if (message.startsWith("Starting job to create grunge")) return "grungeJob";
+		if (message.startsWith("Starting job to create frayed edges")) return "frayedEdgesJob";
+		if (message.startsWith("Adding frayed edges")) return "frayedEdges";
+		if (message.startsWith("Done creating map")) return "done";
+		return null;
+	}
+
 	public IntRectangle incrementalUpdateText(final MapSettings settings, MapParts mapParts, Image fullSizeMap, List<MapText> textChanged)
 	{
 		migrateLegacyRiversIfNeeded(settings, mapParts.graph);

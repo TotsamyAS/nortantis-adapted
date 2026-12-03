@@ -1,6 +1,7 @@
 (() => {
 	'use strict';
 
+	const assetRoot = new URL('.', document.currentScript.src).pathname;
 	const FALLBACK_LOCALE = 'ru';
 	const THEME_STORAGE_KEY = 'dungeon-overlord-theme';
 	const EMPTY_LABELS = { phases: {}, textTypes: {}, statuses: {}, errors: {} };
@@ -139,9 +140,6 @@
 		renameProjectCandidate: null,
 		lastHostStatus: '',
 		loadingProgress: 0,
-		loadingStartedAt: 0,
-		loadingCycle: 0,
-		loadingHideTimer: 0,
 		exportPreparing: false,
 		exportHostStarted: false,
 		workspaceRequestId: 0
@@ -506,9 +504,7 @@
 
 	async function loadDictionary(locale) {
 		if (dictionaryCache.has(locale)) return dictionaryCache.get(locale);
-		const request = fetch(`/editor/i18n/${encodeURIComponent(locale)}.json`, {
-			cache: 'no-store'
-		}).then((response) => {
+		const request = fetch(`${assetRoot}i18n/${encodeURIComponent(locale)}.json`).then((response) => {
 			if (!response.ok) throw new Error('dictionaryUnavailable');
 			return response.json();
 		});
@@ -794,9 +790,6 @@
 	}
 
 	function showLoading(title, text, progress = 0) {
-		window.clearTimeout(state.loadingHideTimer);
-		state.loadingCycle += 1;
-		state.loadingStartedAt = performance.now();
 		byId('loadingTitle').textContent = title;
 		byId('loadingText').textContent = text || '';
 		state.loadingProgress = 0;
@@ -805,16 +798,7 @@
 	}
 
 	function hideLoading() {
-		const cycle = state.loadingCycle;
-		setLoadingProgress(100);
-		const minimumVisible = Math.max(0, 420 - (performance.now() - state.loadingStartedAt));
-		window.clearTimeout(state.loadingHideTimer);
-		state.loadingHideTimer = window.setTimeout(
-			() => {
-				if (cycle === state.loadingCycle) loading.hidden = true;
-			},
-			Math.max(180, minimumVisible)
-		);
+		loading.hidden = true;
 	}
 
 	function setLoadingProgress(percent) {
@@ -1046,12 +1030,16 @@
 	function initWasmRuntime() {
 		if (wasmRuntime.ready) return wasmRuntime.ready;
 		wasmRuntime.ready = new Promise((resolve, reject) => {
-			const worker = new Worker('/editor/nortantis-wasm-worker.js');
+			const worker = new Worker(`${assetRoot}nortantis-wasm-worker.js`);
 			wasmRuntime.worker = worker;
 			worker.onmessage = (event) => {
 				const message = event.data || {};
 				const pending = wasmRuntime.requests.get(message.id);
 				if (!pending) return;
+				if (typeof message.phase === 'string') {
+					pending.onProgress?.(message.phase);
+					return;
+				}
 				wasmRuntime.requests.delete(message.id);
 				if (message.ok) pending.resolve(message.result);
 				else pending.reject(new Error(message.error || 'TeaVM Worker request failed'));
@@ -1082,17 +1070,17 @@
 		return wasmRuntime.ready;
 	}
 
-	async function wasmRequest(op, payload = {}, transfer = []) {
+	async function wasmRequest(op, payload = {}, transfer = [], onProgress = undefined) {
 		const capabilities = await initWasmRuntime();
 		if (!capabilities || !wasmRuntime.worker) return null;
 		return new Promise((resolve, reject) => {
 			const id = `wasm-${++wasmRuntime.requestCounter}`;
-			wasmRuntime.requests.set(id, { resolve, reject });
+			wasmRuntime.requests.set(id, { resolve, reject, onProgress });
 			wasmRuntime.worker.postMessage({ id, op, payload: { sessionId: state.sessionId, ...payload } }, transfer);
 		});
 	}
 
-	async function wasmOpenProject(projectId, projectBase64, projectResolution) {
+	async function wasmOpenProject(projectId, projectBase64, projectResolution, workspaceRequestId, onProgress) {
         wasmRuntime.synced = false;
         renderHostState();
         const bytes = base64ToBytes(projectBase64);
@@ -1100,22 +1088,29 @@
             sessionId:projectId,
             projectBytes:bytes.buffer,
             projectResolution:Number.isFinite(projectResolution) && projectResolution > 0 ? projectResolution : null
-        }, [bytes.buffer]);
-        if (state.sessionId !== projectId) return false;
+        }, [bytes.buffer], onProgress);
+        if (state.sessionId !== projectId || state.workspaceRequestId !== workspaceRequestId) return false;
         if (!result?.handled) throw new Error('Wasm editor did not open the project');
-        await applyWasmFrame(result, projectId);
-        if (state.sessionId !== projectId) return false;
+        await applyWasmFrame(result, projectId, workspaceRequestId);
+        if (state.sessionId !== projectId || state.workspaceRequestId !== workspaceRequestId) return false;
         wasmRuntime.sessionId = projectId;
         wasmRuntime.synced = true;
         renderHostState();
         return true;
     }
 
-    async function initializeClientSession(sessionId, projectBase64, projectResolution) {
+    async function initializeClientSession(sessionId, projectBase64, projectResolution, progressStart) {
         // The project sent to TeaVM may use a reduced render resolution. projectResolution remains canonical and is restored only when
         // serializing for save/export, so browser quality tuning never changes the stored .nort project.
         if (state.sessionId !== sessionId || !projectBase64) return false;
-        wasmRuntime.openPromise = wasmOpenProject(sessionId, projectBase64, projectResolution);
+        const workspaceRequestId = state.workspaceRequestId;
+        byId('loadingText').textContent = label('phaseStarting');
+        setLoadingProgress(progressStart);
+        wasmRuntime.openPromise = wasmOpenProject(
+            sessionId, projectBase64, projectResolution, workspaceRequestId, (phase) => {
+                if (state.workspaceRequestId === workspaceRequestId) displayMapPhase(phase, progressStart, 98);
+            }
+        );
         return await wasmRuntime.openPromise;
     }
 
@@ -1136,9 +1131,9 @@
         return bytesToBase64(new Uint8Array(result.projectBytes));
     }
 
-    async function applyWasmFrame(result, sessionId) {
+    async function applyWasmFrame(result, sessionId, workspaceRequestId = state.workspaceRequestId) {
         await previewPatchQueue;
-        if (sessionId !== state.sessionId) return;
+        if (sessionId !== state.sessionId || workspaceRequestId !== state.workspaceRequestId) return;
         const previousLogging = state.metadata?.logging;
         if (result.metadata) setSessionMetadata({...result.metadata, logging:previousLogging});
         const width = Number(state.metadata?.previewWidth);
@@ -1333,6 +1328,7 @@
 
 	function clearWorkspace() {
 		state.workspaceRequestId += 1;
+		hideLoading();
 		state.sessionId = null;
 		state.projectName = '';
 		setSessionMetadata(null);
@@ -1929,6 +1925,7 @@
 	async function openProject(data) {
 		if (!data?.projectId) return;
 		const workspaceRequestId = ++state.workspaceRequestId;
+		state.previewVersion += 1;
 		window.clearTimeout(pathPreviewTimer);
 		pathPreviewVersion += 1;
 		queuedPathPreview = null;
@@ -1952,7 +1949,8 @@
 		wasmRuntime.synced = false;
 		wasmRuntime.sessionId = null;
 		wasmRuntime.openPromise = null;
-		if (!data.projectBase64) {
+		if (!(data.hasProjectData ?? Boolean(data.projectBase64))) {
+			hideLoading();
 			setSessionMetadata(null);
 			map.width = 0;
 			map.height = 0;
@@ -1967,53 +1965,27 @@
 		}
 		emptyWorkspace.hidden = true;
 		renderHostState();
-		if (!data.projectBase64) {
-			hideLoading();
-			wasmRuntime.synced = false;
-			wasmRuntime.openPromise = null;
-			openGenerationDialog(false);
-			return;
-		}
+		const startedAt = performance.now();
 		showLoading(label('loadingProject'), label('opening'), 8);
-		let previewReady = Promise.resolve();
 		let browserProjectBase64 = null;
-		let loadingFinished = false;
-		const finishLoading = () => {
-			if (loadingFinished) return;
-			loadingFinished = true;
-			void previewReady.finally(() => {
-				if (workspaceRequestId === state.workspaceRequestId) hideLoading();
-			});
-		};
 		try {
 			const response = await fetch('/api/editor/session/open-stream', {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({
 					sessionId: state.sessionId,
-					projectBase64: data.projectBase64,
+					projectBase64: data.hasProjectData === undefined ? data.projectBase64 : undefined,
 					previewMaxDimensionPixels: data.previewMaxDimensionPixels || 1024
 				})
 			});
 			if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`);
 			await readSse(response.body, (event, payload) => {
-				if (workspaceRequestId !== state.workspaceRequestId) return;
-				if (event === 'phase') {
-					const phase = JSON.parse(payload);
-					byId('loadingText').textContent =
-						state.labels.phases[phase.key] || label('phaseStarting');
-					setLoadingProgress(PHASE_PROGRESS[phase.key] ?? phase.progress ?? 10);
-				}
+				if (workspaceRequestId !== state.workspaceRequestId) return false;
 				if (event === 'result') {
 					const result = JSON.parse(payload);
 					browserProjectBase64 = result.projectBase64 || null;
 					state.projectResolution = Number(result.projectResolution) || null;
 					setSessionMetadata(result.metadata);
-					previewReady = setPreview(result.previewBase64, true, () => {
-						publishProjectThumbnail(false);
-
-					});
-					setStatus(label('ready'));
 				}
 				if (event === 'done') {
 					return false;
@@ -2021,13 +1993,29 @@
 				if (event === 'error') throw new Error('projectOpenFailed');
 				return true;
 			});
-            await previewReady;
-            if (workspaceRequestId === state.workspaceRequestId)
-                await initializeClientSession(state.sessionId, browserProjectBase64 || data.projectBase64, state.projectResolution);
+			if (workspaceRequestId !== state.workspaceRequestId) return;
+			if (!browserProjectBase64) throw new Error('Missing prepared project');
+			const preparedAt = performance.now();
+			const clientReady = await initializeClientSession(
+				state.sessionId,
+				browserProjectBase64,
+				state.projectResolution,
+				12
+			);
+			if (!clientReady || workspaceRequestId !== state.workspaceRequestId) return;
+			const readyAt = performance.now();
+			clientLog('PATCH_PIPELINE_LOGGING', 'open:timing', {
+				loadProjectMs: Math.round(preparedAt - startedAt),
+				prepareWorkspaceMs: Math.round(readyAt - preparedAt),
+				totalMs: Math.round(readyAt - startedAt)
+			});
+			setLoadingProgress(100);
+			publishProjectThumbnail();
+			setStatus(label('ready'));
 		} catch {
 			if (workspaceRequestId === state.workspaceRequestId) setStatus(label('genericError'));
 		} finally {
-			finishLoading();
+			if (workspaceRequestId === state.workspaceRequestId) hideLoading();
 		}
 	}
 
@@ -2790,6 +2778,17 @@
 		done: 100
 	};
 
+	function displayMapPhase(phase, start, end) {
+		const phaseProgress = PHASE_PROGRESS[phase];
+		if (typeof phaseProgress !== 'number') return;
+		const progress = Math.round(start + ((end - start) * phaseProgress) / 100);
+		if (progress < state.loadingProgress) return;
+		byId('loadingText').textContent = phase === 'done'
+			? label('loadingProject')
+			: state.labels.phases[phase] || label('phaseStarting');
+		setLoadingProgress(progress);
+	}
+
 	async function generateMap(blank) {
 		const sessionId = state.sessionId;
 		if (!sessionId) return;
@@ -2803,14 +2802,6 @@
 		showLoading(label('generating'), label('phaseStarting'), 1);
 		let previewReady = Promise.resolve();
 		let browserProjectBase64 = null;
-		let loadingFinished = false;
-		const finishLoading = () => {
-			if (loadingFinished) return;
-			loadingFinished = true;
-			void previewReady.finally(() => {
-				if (workspaceRequestId === state.workspaceRequestId) hideLoading();
-			});
-		};
 		try {
 			wasmRuntime.synced = false;
 			wasmRuntime.openPromise = null;
@@ -2828,12 +2819,10 @@
 			});
 			if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`);
 			await readSse(response.body, (event, data) => {
-				if (workspaceRequestId !== state.workspaceRequestId) return;
+				if (workspaceRequestId !== state.workspaceRequestId) return false;
 				if (event === 'phase') {
 					const phase = JSON.parse(data);
-					byId('loadingText').textContent =
-						state.labels.phases[phase.key] || label('phaseStarting');
-					setLoadingProgress(PHASE_PROGRESS[phase.key] ?? phase.progress ?? 10);
+					displayMapPhase(phase.key, 1, 60);
 				}
 				if (event === 'result') {
 					const result = JSON.parse(data);
@@ -2856,15 +2845,22 @@
 				if (event === 'error') throw new Error('generationFailed');
 				return true;
 			});
-            await previewReady;
-            if (workspaceRequestId === state.workspaceRequestId) {
-                const clientReady = await initializeClientSession(state.sessionId, browserProjectBase64, state.projectResolution);
-                if (clientReady && workspaceRequestId === state.workspaceRequestId) await saveProject();
-            }
+			await previewReady;
+			if (workspaceRequestId !== state.workspaceRequestId) return;
+			const clientReady = await initializeClientSession(
+				sessionId,
+				browserProjectBase64,
+				state.projectResolution,
+				60
+			);
+			if (!clientReady || workspaceRequestId !== state.workspaceRequestId) return;
+			byId('loadingText').textContent = label('save');
+			await saveProject();
+			if (workspaceRequestId === state.workspaceRequestId) setLoadingProgress(100);
 		} catch {
 			if (workspaceRequestId === state.workspaceRequestId) setStatus(label('genericError'));
 		} finally {
-			finishLoading();
+			if (workspaceRequestId === state.workspaceRequestId) hideLoading();
 		}
 	}
 
@@ -3391,7 +3387,7 @@
 	});
 	window.addEventListener('message', (event) => {
 		if (event.source !== parent || !event.data || typeof event.data !== 'object') return;
-		if (event.data.type === 'nortantis:close') { clearWorkspace(); hideLoading(); }
+		if (event.data.type === 'nortantis:close') clearWorkspace();
 		if (event.data.type === 'nortantis:host-state') {
 			applyTheme(event.data.theme, { persist: false });
 			state.host = { ...state.host, ...event.data.state };
