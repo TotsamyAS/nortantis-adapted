@@ -572,7 +572,11 @@ public class NortantisRestServer
 						input.get("cityArtPack") instanceof String ? (String) input.get("cityArtPack") : null,
 						input.get("cityGroup") instanceof String ? (String) input.get("cityGroup") : null,
 						input.get("selectedReliefPacks") instanceof String ? (String) input.get("selectedReliefPacks") : null,
-						input.get("selectedCityGroups") instanceof String ? (String) input.get("selectedCityGroups") : null);
+						input.get("selectedCityGroups") instanceof String ? (String) input.get("selectedCityGroups") : null,
+						input.get("selectedMagicTypes") instanceof String ? (String) input.get("selectedMagicTypes") : null,
+						input.get("randomMagicBiomes") instanceof Boolean ? (Boolean) input.get("randomMagicBiomes") : null,
+						input.get("magicLocationCount") instanceof Number ? ((Number) input.get("magicLocationCount")).intValue() : null,
+						input.get("magicLocationLabels") instanceof Boolean ? (Boolean) input.get("magicLocationLabels") : null);
 				applyDefaultProjectOptions(settings, input);
 				String title = input.get("name") instanceof String ? ((String) input.get("name")).trim() : "";
 				if (!title.isBlank())
@@ -647,7 +651,11 @@ public class NortantisRestServer
 						input.get("cityArtPack") instanceof String ? (String) input.get("cityArtPack") : null,
 						input.get("cityGroup") instanceof String ? (String) input.get("cityGroup") : null,
 						input.get("selectedReliefPacks") instanceof String ? (String) input.get("selectedReliefPacks") : null,
-						input.get("selectedCityGroups") instanceof String ? (String) input.get("selectedCityGroups") : null);
+						input.get("selectedCityGroups") instanceof String ? (String) input.get("selectedCityGroups") : null,
+						input.get("selectedMagicTypes") instanceof String ? (String) input.get("selectedMagicTypes") : null,
+						input.get("randomMagicBiomes") instanceof Boolean ? (Boolean) input.get("randomMagicBiomes") : null,
+						input.get("magicLocationCount") instanceof Number ? ((Number) input.get("magicLocationCount")).intValue() : null,
+						input.get("magicLocationLabels") instanceof Boolean ? (Boolean) input.get("magicLocationLabels") : null);
 			applyDefaultProjectOptions(settings, input);
 			settings.writeToFile(temp.toString());
 			send(exchange, 200, "application/octet-stream", Files.readAllBytes(temp));
@@ -687,6 +695,15 @@ public class NortantisRestServer
 			if (!(forestDensity instanceof Number)) throw new IllegalArgumentException("Forest density must be a number");
 			settings.editorForestDensityPercent = EditorProjectFactory.validateForestDensity(((Number) forestDensity).doubleValue());
 		}
+		Object magicCount = input.get("magicLocationCount");
+		if (magicCount != null)
+		{
+			if (!(magicCount instanceof Number)) throw new IllegalArgumentException("Magic location count must be a number");
+			settings.editorMagicLocationCount = nortantis.ArtProfileMagicLocations.validateCount(((Number) magicCount).doubleValue());
+		}
+		if (input.get("selectedMagicTypes") instanceof String types) settings.editorMagicLocationTypes = nortantis.ArtProfileMagicLocations.validateSelection(types);
+		if (input.get("randomMagicBiomes") instanceof Boolean randomMagicBiomes) settings.editorMagicLocationsRandomBiomes = randomMagicBiomes;
+		if (input.get("magicLocationLabels") instanceof Boolean magicLocationLabels) settings.editorMagicLocationLabels = magicLocationLabels;
 		Integer regionCount = null;
 		Object value = input.get("regionCount");
 		if (value != null)

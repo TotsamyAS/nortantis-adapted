@@ -134,6 +134,14 @@ public class MapSettings implements Serializable
 	public String vegetationBiomes = "all";
 	/** Optional automatic forest density in percent; absent on legacy maps. */
 	public Integer editorForestDensityPercent;
+	/** Optional number of generated magic locations for new maps. */
+	public Integer editorMagicLocationCount;
+	/** Optional generated magic location types as a comma-separated list. */
+	public String editorMagicLocationTypes;
+	/** Optional flag that allows magic locations in arbitrary biomes. */
+	public Boolean editorMagicLocationsRandomBiomes;
+	/** Optional flag that enables generated labels for magic locations. */
+	public Boolean editorMagicLocationLabels;
 	/** Optional editor generation family; null keeps legacy pack behavior. */
 	public String editorFantasyStyle;
 	public String editorCityArtPack;
@@ -486,6 +494,10 @@ public class MapSettings implements Serializable
 		root.put("cityIconSetName", cityIconTypeName);
 		if (!"all".equals(vegetationBiomes)) root.put("vegetationBiomes", vegetationBiomes);
 		if (editorForestDensityPercent != null) root.put("editorForestDensityPercent", editorForestDensityPercent);
+		if (editorMagicLocationCount != null) root.put("editorMagicLocationCount", editorMagicLocationCount);
+		if (editorMagicLocationTypes != null) root.put("editorMagicLocationTypes", editorMagicLocationTypes);
+		if (editorMagicLocationsRandomBiomes != null) root.put("editorMagicLocationsRandomBiomes", editorMagicLocationsRandomBiomes);
+		if (editorMagicLocationLabels != null) root.put("editorMagicLocationLabels", editorMagicLocationLabels);
 		if (editorFantasyStyle != null) root.put("editorFantasyStyle", editorFantasyStyle);
 		if (editorCityArtPack != null) root.put("editorCityArtPack", editorCityArtPack);
 		if (editorReliefPacks != null) root.put("editorReliefPacks", editorReliefPacks);
@@ -1282,6 +1294,13 @@ public class MapSettings implements Serializable
 		vegetationBiomes = root.get("vegetationBiomes") instanceof String ? (String) root.get("vegetationBiomes") : "all";
 		editorForestDensityPercent = root.get("editorForestDensityPercent") instanceof Number
 				? Math.max(0, Math.min(200, ((Number) root.get("editorForestDensityPercent")).intValue())) : null;
+		editorMagicLocationCount = root.get("editorMagicLocationCount") instanceof Number
+				? Math.max(0, Math.min(20, ((Number) root.get("editorMagicLocationCount")).intValue())) : null;
+		editorMagicLocationTypes = root.get("editorMagicLocationTypes") instanceof String ? (String) root.get("editorMagicLocationTypes") : null;
+		editorMagicLocationsRandomBiomes = root.get("editorMagicLocationsRandomBiomes") instanceof Boolean
+				? (Boolean) root.get("editorMagicLocationsRandomBiomes") : null;
+		editorMagicLocationLabels = root.get("editorMagicLocationLabels") instanceof Boolean
+				? (Boolean) root.get("editorMagicLocationLabels") : null;
 		editorFantasyStyle = root.get("editorFantasyStyle") instanceof String ? (String) root.get("editorFantasyStyle") : null;
 		editorCityArtPack = root.get("editorCityArtPack") instanceof String ? (String) root.get("editorCityArtPack") : null;
 		editorReliefPacks = root.get("editorReliefPacks") instanceof String ? (String) root.get("editorReliefPacks") : null;
@@ -3042,6 +3061,14 @@ public class MapSettings implements Serializable
 			differences.add("editorCityGroups: " + editorCityGroups + " vs " + other.editorCityGroups);
 		if (!Objects.equals(editorForestDensityPercent, other.editorForestDensityPercent))
 			differences.add("editorForestDensityPercent: " + editorForestDensityPercent + " vs " + other.editorForestDensityPercent);
+		if (!Objects.equals(editorMagicLocationCount, other.editorMagicLocationCount))
+			differences.add("editorMagicLocationCount: " + editorMagicLocationCount + " vs " + other.editorMagicLocationCount);
+		if (!Objects.equals(editorMagicLocationTypes, other.editorMagicLocationTypes))
+			differences.add("editorMagicLocationTypes: " + editorMagicLocationTypes + " vs " + other.editorMagicLocationTypes);
+		if (!Objects.equals(editorMagicLocationsRandomBiomes, other.editorMagicLocationsRandomBiomes))
+			differences.add("editorMagicLocationsRandomBiomes: " + editorMagicLocationsRandomBiomes + " vs " + other.editorMagicLocationsRandomBiomes);
+		if (!Objects.equals(editorMagicLocationLabels, other.editorMagicLocationLabels))
+			differences.add("editorMagicLocationLabels: " + editorMagicLocationLabels + " vs " + other.editorMagicLocationLabels);
 		if (!Objects.equals(vegetationBiomes, other.vegetationBiomes))
 			differences.add("vegetationBiomes: " + vegetationBiomes + " vs " + other.vegetationBiomes);
 		if (!Objects.equals(nameLocale, other.nameLocale))
@@ -3083,7 +3110,7 @@ public class MapSettings implements Serializable
 				oceanColor, oceanEffectsColor, oceanEffectsLevel, oceanShadingColor, oceanShadingLevel, oceanWavesColor, oceanWavesLevel, oceanWavesType, otherMountainsFont, overlayImageDefaultScale,
 				overlayImageDefaultTransparency, overlayImagePath, overlayImageTransparency, overlayOffsetResolutionInvariant, overlayScale, pointPrecision, randomSeed, regionBaseColor,
 				regionBoundaryColor, regionBoundaryStyle, regionCount, regionFont, regionsRandomSeed, resolution, rightRotationCount, riverColor, riverFont, roadColor, roadStyle, saturationRange,
-				solidColorBackground, textColor, textRandomSeed, nameLocale, vegetationBiomes, editorForestDensityPercent, editorFantasyStyle, editorCityArtPack, editorReliefPacks, editorCityGroups, titleFont, treeHeightScale, version, worldSize);
+				solidColorBackground, textColor, textRandomSeed, nameLocale, vegetationBiomes, editorForestDensityPercent, editorMagicLocationCount, editorMagicLocationTypes, editorMagicLocationsRandomBiomes, editorMagicLocationLabels, editorFantasyStyle, editorCityArtPack, editorReliefPacks, editorCityGroups, titleFont, treeHeightScale, version, worldSize);
 	}
 
 	@Override
@@ -3148,7 +3175,7 @@ public class MapSettings implements Serializable
 				&& regionsRandomSeed == other.regionsRandomSeed && Double.doubleToLongBits(resolution) == Double.doubleToLongBits(other.resolution) && rightRotationCount == other.rightRotationCount
 				&& Objects.equals(riverColor, other.riverColor) && Objects.equals(riverFont, other.riverFont) && Objects.equals(roadColor, other.roadColor)
 				&& Objects.equals(roadStyle, other.roadStyle) && saturationRange == other.saturationRange && solidColorBackground == other.solidColorBackground
-				&& Objects.equals(textColor, other.textColor) && textRandomSeed == other.textRandomSeed && Objects.equals(nameLocale, other.nameLocale) && Objects.equals(vegetationBiomes, other.vegetationBiomes) && Objects.equals(editorForestDensityPercent, other.editorForestDensityPercent) && Objects.equals(editorFantasyStyle, other.editorFantasyStyle) && Objects.equals(editorCityArtPack, other.editorCityArtPack) && Objects.equals(editorReliefPacks, other.editorReliefPacks) && Objects.equals(editorCityGroups, other.editorCityGroups) && Objects.equals(titleFont, other.titleFont)
+				&& Objects.equals(textColor, other.textColor) && textRandomSeed == other.textRandomSeed && Objects.equals(nameLocale, other.nameLocale) && Objects.equals(vegetationBiomes, other.vegetationBiomes) && Objects.equals(editorForestDensityPercent, other.editorForestDensityPercent) && Objects.equals(editorMagicLocationCount, other.editorMagicLocationCount) && Objects.equals(editorMagicLocationTypes, other.editorMagicLocationTypes) && Objects.equals(editorMagicLocationsRandomBiomes, other.editorMagicLocationsRandomBiomes) && Objects.equals(editorMagicLocationLabels, other.editorMagicLocationLabels) && Objects.equals(editorFantasyStyle, other.editorFantasyStyle) && Objects.equals(editorCityArtPack, other.editorCityArtPack) && Objects.equals(editorReliefPacks, other.editorReliefPacks) && Objects.equals(editorCityGroups, other.editorCityGroups) && Objects.equals(titleFont, other.titleFont)
 				&& Double.doubleToLongBits(treeHeightScale) == Double.doubleToLongBits(other.treeHeightScale) && Objects.equals(version, other.version) && worldSize == other.worldSize;
 	}
 

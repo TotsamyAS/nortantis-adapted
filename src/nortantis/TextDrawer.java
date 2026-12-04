@@ -153,12 +153,38 @@ public class TextDrawer
 
 				for (IconDrawTask city : cityDrawTasks)
 				{
+					// Magic locations are not settlements; keep their labels out of the city name generator.
+					if (ArtProfileMagicLocations.logicalTypeForGroup(city.unScaledImageAndMasks.groupId) != null) continue;
 					Set<Point> cityLoc = new HashSet<>(1);
 					cityLoc.add(city.centerLoc);
 					String cityName = nameCreator.generateNameOfType(TextType.City, nameCreator.sampleCityTypesForCityFileName(city.fileName), true);
 					double riseOffset = city.scaledSize.height / 2 + (cityYNameOffset * settings.resolution);
 					RotatedRectangle cityArea = city.createArea();
 					drawNameRotated(map, p, graph, cityName, cityLoc, riseOffset, true, cityArea, TextType.City);
+				}
+
+				if (Boolean.TRUE.equals(settings.editorMagicLocationLabels))
+				{
+					// Separate RNG: toggling labels does not change the generated icons or city names.
+					Random magicNames = new Random(settings.textRandomSeed ^ 0x4D41474943L);
+					for (IconDrawTask site : cityDrawTasks)
+					{
+						String type = ArtProfileMagicLocations.logicalTypeForGroup(site.unScaledImageAndMasks.groupId);
+						if (type == null) continue;
+						String name = ArtProfileMagicLocations.createDisplayName(type, settings.nameLocale, magicNames);
+						double rise = site.scaledSize.height / 2.0 + cityYNameOffset * settings.resolution;
+						// Standard label layout tries above/below, and can split into two lines.
+						// Try a few larger offsets if the immediate vicinity is occupied.
+						for (double multiplier : new double[]{1.0, 1.5, 2.0})
+						{
+							MapText text = createMapText(name, site.centerLoc, 0.0, TextType.City);
+							if (drawNameRotated(map, p, graph, rise * multiplier, true, null, text, false, null))
+							{
+								mapTexts.add(text);
+								break;
+							}
+						}
+					}
 				}
 
 				setFontForTextType(p, TextType.Region);

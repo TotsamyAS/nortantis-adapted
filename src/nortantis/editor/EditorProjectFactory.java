@@ -2,6 +2,7 @@ package nortantis.editor;
 
 import nortantis.BorderPosition;
 import nortantis.ArtProfileVegetation;
+import nortantis.ArtProfileMagicLocations;
 import nortantis.platform.Font;
 import nortantis.swing.MapEdits;
 import nortantis.LandShape;
@@ -30,16 +31,16 @@ public final class EditorProjectFactory
 	/** Explicit style selection; old clients retain the original style. */
 	public static MapSettings generateSettings(String requestedArtPack, String vegetationBiomes)
 	{
-		return generateSettings(requestedArtPack, vegetationBiomes, null, null, null);
+		return generateSettings(requestedArtPack, vegetationBiomes, null, null, null, null, null, null, null, null, null);
 	}
 
 	public static MapSettings generateSettings(String requestedArtPack, String vegetationBiomes, String family, String cityPack, String cityGroup)
 	{
-		return generateSettings(requestedArtPack, vegetationBiomes, family, cityPack, cityGroup, null, null);
+		return generateSettings(requestedArtPack, vegetationBiomes, family, cityPack, cityGroup, null, null, null, null, null, null);
 	}
 
 	public static MapSettings generateSettings(String requestedArtPack, String vegetationBiomes, String family, String cityPack, String cityGroup,
-			String selectedReliefPacks, String selectedCityGroups)
+			String selectedReliefPacks, String selectedCityGroups, String selectedMagicTypes, Boolean randomMagicBiomes, Integer magicCount, Boolean magicLabels)
 	{
 		String artPack = requestedArtPack == null || requestedArtPack.isBlank() ? Assets.installedArtPack : requestedArtPack;
 		if ((!Assets.installedArtPack.equals(artPack) && !Assets.isExpandedArtPack(artPack)) || !Assets.artPackExists(artPack, null))
@@ -58,6 +59,10 @@ public final class EditorProjectFactory
 		MapSettings settings = SettingsGenerator.generate(new Random(), artPack, null);
 		settings.vegetationBiomes = validatedBiomes;
 		settings.editorForestDensityPercent = 100;
+		settings.editorMagicLocationCount = magicCount == null ? 4 : Math.max(0, Math.min(20, magicCount));
+		settings.editorMagicLocationTypes = ArtProfileMagicLocations.validateSelection(selectedMagicTypes);
+		settings.editorMagicLocationsRandomBiomes = randomMagicBiomes != null ? randomMagicBiomes : Boolean.FALSE;
+		settings.editorMagicLocationLabels = magicLabels != null ? magicLabels : Boolean.TRUE;
 		if (explicitFamily)
 		{
 			settings.editorFantasyStyle = family;

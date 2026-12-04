@@ -774,6 +774,14 @@
 	const biomePreviews = {"west": {"temperate": "nortantis/trees/deciduous", "taiga": "nortantis/trees/pine", "shrubland": "nortantis/trees/pine", "grassland": "do-sketch/trees/acacia", "tropical": "do-sketch/trees/jungle", "desert": "nortantis/trees/cacti", "marsh": "do-sketch/trees/cattails"}, "east": {"temperate": "do-japanese/trees/cherry", "taiga": "do-japanese/trees/pine", "shrubland": "do-sketch/trees/cypress", "grassland": "do-sketch/trees/acacia", "tropical": "do-japanese/trees/bamboo", "desert": "do-symbols/trees/cacti", "marsh": "do-japanese/trees/willow"}};
 	// Paths from the existing asset manifest. No duplicate artwork or WASM requests for these controls.
 	const generationPreviews = {
+		"do-engraving/cities/magic-temple": "assets/expanded art packs/do-engraving/cities/magic-temple/kmalexander-harrewyen-missions-3 width=24.png",
+		"do-japanese/cities/magic-temple": "assets/expanded art packs/do-japanese/cities/magic-temple/moronobu-mokuhanga-cartography-pagoda-2 width=24.png",
+		"do-japanese/cities/magic-sacred-rocks": "assets/expanded art packs/do-japanese/cities/magic-sacred-rocks/moronobu-mokuhanga-cartography-rocks-with-trees-72 width=24.png",
+		"do-fantasy-ink/cities/magic-stone-circle": "assets/expanded art packs/do-fantasy-ink/cities/magic-stone-circle/handdrawniconpack-ritualstones1 width=24.png",
+		"do-fantasy-ink/cities/magic-crystals": "assets/expanded art packs/do-fantasy-ink/cities/magic-crystals/handdrawniconpack-crystal2 width=24.png",
+		"do-symbols/cities/magic-ruins": "assets/expanded art packs/do-symbols/cities/magic-ruins/cartographypack-runis width=24.png",
+		"do-symbols/cities/magic-pyramid": "assets/expanded art packs/do-symbols/cities/magic-pyramid/cartographypack-pyramid width=24.png",
+		"do-symbols/cities/magic-volcano": "assets/expanded art packs/do-symbols/cities/magic-volcano/cartographypack-volcano width=24.png",
 		"do-chinese-ink/cities/settlements": "assets/expanded art packs/do-chinese-ink/cities/settlements/zuodong-cartography-building-007 width=28.png",
 		"do-chinese-ink/mountains/relief": "assets/expanded art packs/do-chinese-ink/mountains/relief/zuodong-cartography-mountain-001 width=21.png",
 		"do-chinese-wash/cities/settlements": "assets/expanded art packs/do-chinese-wash/cities/settlements/qianlong-cartography-uniquebuilding-15 width=28.png",
@@ -807,7 +815,26 @@
 		tropical: ['TROPICAL_RAIN_FOREST', 'TROPICAL_SEASONAL_FOREST'],
 		desert: ['TEMPERATE_DESERT', 'HIGH_TEMPERATE_DESERT', 'SUBTROPICAL_DESERT'], marsh: ['MARSH']
 	};
+	const magicTypeChoices = {
+		west: [
+			['temple', 'magic-temple', 'do-engraving/cities/magic-temple'],
+			['stone-circle', 'magic-stone-circle', 'do-fantasy-ink/cities/magic-stone-circle'],
+			['crystals', 'magic-crystals', 'do-fantasy-ink/cities/magic-crystals'],
+			['ruins', 'magic-ruins', 'do-symbols/cities/magic-ruins'],
+			['pyramid', 'magic-pyramid', 'do-symbols/cities/magic-pyramid'],
+			['volcano', 'magic-volcano', 'do-symbols/cities/magic-volcano']
+		],
+		east: [
+			['temple', 'magic-temple', 'do-japanese/cities/magic-temple'],
+			['stone-circle', 'magic-stone-circle', 'do-japanese/cities/magic-sacred-rocks'],
+			['crystals', 'magic-crystals', 'do-fantasy-ink/cities/magic-crystals'],
+			['ruins', 'magic-ruins', 'do-symbols/cities/magic-ruins'],
+			['pyramid', 'magic-pyramid', 'do-symbols/cities/magic-pyramid'],
+			['volcano', 'magic-volcano', 'do-symbols/cities/magic-volcano']
+		]
+	};
 	const vegetationChoices = new Map();
+	const magicChoices = new Map();
 	const generationChoices = new Map();
 	let generationFamily = 'west';
 	function generationPreview(key) {
@@ -856,6 +883,13 @@
 			container.append(button);
 		}
 	}
+	function renderMagicChoices(family) {
+		const options = magicTypeChoices[family] || [];
+		if (!magicChoices.has(family)) magicChoices.set(family, new Set(options.map(([value]) => value)));
+		const selected = magicChoices.get(family);
+		renderArtChoices('generationMagicTypesList', options.map(([value, labelKey, previewKey]) => [value, label(labelKey), previewKey]), selected, () => {});
+	}
+
 	function renderVegetationChoices(family, reliefPack) {
 		const container = byId('vegetationBiomeList');
 		container.replaceChildren();
@@ -901,10 +935,15 @@
 			() => renderVegetationChoices(family, relief.find(pack => choice.relief.has(pack))));
 		renderArtChoices('generationCityList', cities, choice.city, () => {});
 		renderVegetationChoices(family, relief.find(pack => choice.relief.has(pack)));
+		renderMagicChoices(family);
 	}
 	function selectedVegetationBiomes(family) {
 		const choices = vegetationChoices.get(family);
 		return choices ? [...choices].flatMap(key => biomeGroups[key]).join(',') : '';
+	}
+	function selectedMagicTypes(family) {
+		const choices = magicChoices.get(family);
+		return choices ? [...choices].join(',') : '';
 	}
 
 	const assetCredits = [
@@ -3218,6 +3257,10 @@
 		const fantasyStyle = generationFamily;
 		const vegetationBiomes = selectedVegetationBiomes(fantasyStyle);
 		const forestDensityPercent = Number(byId('generationForestDensity').value);
+		const selectedMagicTypesValue = selectedMagicTypes(fantasyStyle);
+		const randomMagicBiomes = byId('generationMagicRandomBiomes').checked;
+		const magicLocationCount = Number(byId('generationMagicCount').value);
+		const magicLocationLabels = byId('generationMagicLabels').checked;
 		const previousWorkspaceReady = wasmSessionReady();
 		let workspaceReplaced = false;
 		showLoading(label('generating'), label('phaseStarting'), 1);
@@ -3233,7 +3276,7 @@
 					size,
 					blank,
 					regionCount,
-					artPack, vegetationBiomes, fantasyStyle, cityArtPack, cityGroup, selectedReliefPacks, selectedCityGroups, forestDensityPercent,
+					artPack, vegetationBiomes, fantasyStyle, cityArtPack, cityGroup, selectedReliefPacks, selectedCityGroups, forestDensityPercent, selectedMagicTypes: selectedMagicTypesValue, randomMagicBiomes, magicLocationCount, magicLocationLabels,
 					locale: state.locale || FALLBACK_LOCALE,
 					resolutionScale: browserResolutionScale
 				}, [], (phase) => {
@@ -3268,7 +3311,7 @@
 					size,
 					blank,
 					regionCount,
-					artPack, vegetationBiomes, fantasyStyle, cityArtPack, cityGroup, selectedReliefPacks, selectedCityGroups, forestDensityPercent,
+					artPack, vegetationBiomes, fantasyStyle, cityArtPack, cityGroup, selectedReliefPacks, selectedCityGroups, forestDensityPercent, selectedMagicTypes: selectedMagicTypesValue, randomMagicBiomes, magicLocationCount, magicLocationLabels,
 					locale: state.locale || FALLBACK_LOCALE
 				})
 			});
@@ -3616,6 +3659,10 @@
 	byId('generationForestDensity').oninput = (event) => {
 		byId('generationForestDensityValue').value = `${event.target.value}%`;
 	};
+	byId('generationMagicCount').oninput = (event) => {
+		byId('generationMagicCountValue').value = `${event.target.value}`;
+	};
+	byId('generationMagicCountValue').value = `${byId('generationMagicCount').value}`;
 	byId('treeDensity').oninput = (event) => {
 		state.treeDensity = Number(event.target.value);
 		byId('treeDensityValue').value = String(state.treeDensity);

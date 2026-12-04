@@ -14,6 +14,7 @@ import org.apache.commons.lang3.StringUtils;
 import java.util.*;
 import java.util.Map.Entry;
 import java.util.stream.Collectors;
+import nortantis.ArtProfileMagicLocations;
 
 public class IconDrawer
 {
@@ -62,6 +63,9 @@ public class IconDrawer
 	private String artPackForNewMap;
 	private final String vegetationBiomes;
 	private final Integer editorForestDensityPercent;
+	private final Integer editorMagicLocationCount;
+	private final String editorMagicLocationTypes;
+	private final Boolean editorMagicLocationsRandomBiomes;
 	private final String editorFantasyStyle;
 	private final String editorCityArtPack;
 	private final String editorReliefPacks;
@@ -102,6 +106,9 @@ public class IconDrawer
 		this.artPackForNewMap = settings.artPack;
 		this.vegetationBiomes = settings.vegetationBiomes;
 		this.editorForestDensityPercent = settings.editorForestDensityPercent;
+		this.editorMagicLocationCount = settings.editorMagicLocationCount;
+		this.editorMagicLocationTypes = settings.editorMagicLocationTypes;
+		this.editorMagicLocationsRandomBiomes = settings.editorMagicLocationsRandomBiomes;
 		this.editorFantasyStyle = settings.editorFantasyStyle;
 		this.editorCityArtPack = settings.editorCityArtPack;
 		this.editorReliefPacks = settings.editorReliefPacks;
@@ -1727,11 +1734,123 @@ public class IconDrawer
 			cities = addOrUnmarkCities();
 			// Only new editor-generated maps; never prune existing or manually painted trees.
 			if (editorForestDensityPercent != null) thinGeneratedTreesNearCities(cities);
+			Logger.println("Adding magic locations.");
+			List<IconDrawTask> magicLocations = addMagicLocations(cities);
+			if (editorForestDensityPercent != null) thinGeneratedTreesNearCities(magicLocations);
+			// Both kinds of landmarks reserve space in the existing text layout.
+			cities.addAll(magicLocations);
 			result.setSecond(cities);
 
 			createDrawTasksForFreeIconsAndRemovedFailedIcons(warningLogger, null);
 			return result;
 		});
+	}
+
+
+
+	private List<IconDrawTask> addMagicLocations(List<IconDrawTask> cities)
+	{
+		List<IconDrawTask> locations = new ArrayList<>();
+		if (!ArtProfileVegetation.isFamily(editorFantasyStyle) || editorMagicLocationCount == null || editorMagicLocationCount <= 0) return locations;
+		List<String> selectedTypes = ArtProfileMagicLocations.parseSelection(editorMagicLocationTypes);
+		if (selectedTypes.isEmpty()) return locations;
+		Set<Integer> usedCenters = new HashSet<>();
+		for (FreeIcon icon : freeIcons) if (icon.type != IconType.trees) usedCenters.add(icon.centerIndex);
+		List<Center> placed = new ArrayList<>();
+		List<Rectangle> occupied = new ArrayList<>();
+		for (IconDrawTask city : cities)
+			if (city != null) occupied.add(city.createBounds());
+		for (int i = 0; i < editorMagicLocationCount; i++)
+		{
+			String type = selectedTypes.get(i % selectedTypes.size());
+			String key = ArtProfileMagicLocations.resolveGroupKey(editorFantasyStyle, type);
+			if (key == null) continue;
+			String[] parts = key.split("/", -1);
+			String pack = parts[0];
+			String group = parts[2];
+			List<Center> candidates = new ArrayList<>();
+			for (Center c : graph.centers)
+			{
+				if (!isValidMagicCenter(c, type, usedCenters, placed)) continue;
+				candidates.add(c);
+			}
+			if (candidates.isEmpty()) continue;
+			Map<String, ImageAndMasks> icons = ImageCache.getInstance(pack, customImagesPath).getIconsByNameForGroup(IconType.cities, group);
+			if (icons.isEmpty()) continue;
+			List<String> names = new ArrayList<>(icons.keySet());
+			Collections.shuffle(candidates, rand);
+			for (Center center : candidates)
+			{
+				String name = names.get(rand.nextInt(names.size()));
+				FreeIcon icon = new FreeIcon(resolutionScale, center.loc, 1.0, IconType.cities, pack, group, name, center.index, fillColorsByType.get(IconType.cities),
+						iconFilterColorsByType.get(IconType.cities), maximizeOpacityByType.get(IconType.cities), fillWithColorByType.get(IconType.cities));
+				IconDrawTask task = toIconDrawTask(icon);
+				if (task == null || isContentBottomTouchingWater(task)) continue;
+				Rectangle bounds = task.createBounds();
+				if (overlapsGeneratedLandmarks(bounds, occupied, meanPolygonWidth * 0.4)) continue;
+				freeIcons.addOrReplace(icon);
+				usedCenters.add(center.index);
+				placed.add(center);
+				locations.add(task);
+				occupied.add(bounds);
+				break;
+			}
+		}
+		return locations;
+	}
+
+	private boolean isValidMagicCenter(Center c, String type, Set<Integer> usedCenters, List<Center> placed)
+	{
+		if (c == null || c.isWater || c.isBorder || c.neighbors.stream().anyMatch(n -> n.isBorder) || usedCenters.contains(c.index)) return false;
+		if (placed.stream().anyMatch(other -> other.loc.distanceTo(c.loc) < meanPolygonWidth * 6.0)) return false;
+		if (Boolean.TRUE.equals(editorMagicLocationsRandomBiomes)) return !c.isCity;
+		return switch (type)
+		{
+			case "temple" -> !c.isMountain && !c.isHill && (isNearCity(c, 2) || c.isCoast);
+			case "stone-circle" -> matchesBiome(c, Biome.TEMPERATE_RAIN_FOREST, Biome.TEMPERATE_DECIDUOUS_FOREST, Biome.HIGH_TEMPERATE_DECIDUOUS_FOREST, Biome.GRASSLAND, Biome.SHRUBLAND, Biome.MARSH);
+			case "crystals" -> c.neighbors.stream().anyMatch(n -> n.isMountain || n.isHill) || c.isHill;
+			case "ruins" -> !isNearCity(c, 3) && !c.isCoast;
+			case "pyramid" -> matchesBiome(c, Biome.TEMPERATE_DESERT, Biome.HIGH_TEMPERATE_DESERT, Biome.SUBTROPICAL_DESERT);
+			case "volcano" -> c.neighbors.stream().anyMatch(n -> n.isMountain) || c.isHill;
+			default -> false;
+		};
+	}
+
+	/** Test actual sprite bounds, rather than a fixed distance between polygon centers. */
+	static boolean overlapsGeneratedLandmarks(Rectangle bounds, List<Rectangle> occupied, double gap)
+	{
+		Rectangle padded = bounds.pad(gap, gap);
+		for (Rectangle other : occupied)
+			if (axisAlignedOverlap(padded, other)) return true;
+		return false;
+	}
+
+	private boolean matchesBiome(Center c, Biome... biomes)
+	{
+		for (Biome biome : biomes) if (biome == c.biome) return true;
+		return false;
+	}
+
+	private boolean isNearCity(Center center, int steps)
+	{
+		Set<Integer> visited = new HashSet<>();
+		List<Center> frontier = new ArrayList<>();
+		frontier.add(center);
+		visited.add(center.index);
+		for (int depth = 0; depth <= steps; depth++)
+		{
+			List<Center> next = new ArrayList<>();
+			for (Center current : frontier)
+			{
+				if (current != center && current.isCity) return true;
+				for (Center neighbor : current.neighbors)
+				{
+					if (visited.add(neighbor.index)) next.add(neighbor);
+				}
+			}
+			frontier = next;
+		}
+		return false;
 	}
 
 	private void thinGeneratedTreesNearCities(List<IconDrawTask> cities)

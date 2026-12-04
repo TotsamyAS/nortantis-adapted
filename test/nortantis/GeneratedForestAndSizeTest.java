@@ -76,4 +76,28 @@ class GeneratedForestAndSizeTest
         }
         assertTrue(removed > 650 && removed < 850, "Expected roughly 75% thinning, got " + removed);
     }
+    @Test
+    void magicLocationAvoidsActualSettlementAndLandmarkBounds()
+    {
+        List<Rectangle> occupied = List.of(new Rectangle(10, 10, 30, 20), new Rectangle(70, 50, 20, 20));
+        assertTrue(IconDrawer.overlapsGeneratedLandmarks(new Rectangle(35, 20, 12, 12), occupied, 0));
+        assertTrue(IconDrawer.overlapsGeneratedLandmarks(new Rectangle(41, 20, 12, 12), occupied, 4));
+        assertTrue(IconDrawer.overlapsGeneratedLandmarks(new Rectangle(75, 55, 10, 10), occupied, 0));
+        assertFalse(IconDrawer.overlapsGeneratedLandmarks(new Rectangle(43, 20, 12, 12), occupied, 4));
+    }
+
+    @Test
+    void magicNamesUseLogicalTypeInsteadOfSettlementName()
+    {
+        assertNull(ArtProfileMagicLocations.logicalTypeForGroup("middle ages"));
+        assertNull(ArtProfileMagicLocations.logicalTypeForGroup(null));
+        assertEquals("stone-circle", ArtProfileMagicLocations.logicalTypeForGroup("magic-sacred-rocks"));
+        for (String type : ArtProfileMagicLocations.allTypes())
+            assertEquals(type, ArtProfileMagicLocations.logicalTypeForGroup("magic-" + type));
+        for (int seed = 0; seed < 30; seed++)
+        {
+            assertTrue(ArtProfileMagicLocations.createDisplayName("ruins", "ru", new java.util.Random(seed)).contains("руины"));
+            assertTrue(ArtProfileMagicLocations.createDisplayName("stone-circle", "ru", new java.util.Random(seed)).toLowerCase().contains("круг"));
+        }
+    }
 }
