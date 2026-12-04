@@ -65,8 +65,8 @@ tasks.named("generateWasmGC") {
         println("[nortantis-teavm] mainClass=nortantis.teavm.NortantisWasmEntrypoint")
         println("[nortantis-teavm] output=${nortantisWasmFile.get().asFile.absolutePath}")
         println("[nortantis-teavm] sharedBuffer=false; minDirectBuffersSize=64 MiB")
-        println("[nortantis-teavm] reachableExports=probe,installResource,initializeResources,openProject,edit,history,query,iconPreview,currentProject")
-        println("[nortantis-teavm] original Java editor commands and incremental renderer run in Worker; transport=RGBA; initial generation/export remain on JVM")
+        println("[nortantis-teavm] reachableExports=probe,installResource,initializeResources,openProject,openStoredProject,generateProject,renderProject,edit,history,query,iconPreview,currentProject")
+        println("[nortantis-teavm] opening, generation, editing and image rendering run in the Worker")
     }
     doLast {
         val wasm = nortantisWasmFile.get().asFile

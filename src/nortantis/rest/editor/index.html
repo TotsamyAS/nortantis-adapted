@@ -1,9 +1,10 @@
 <!doctype html>
-<html lang="und">
+<html lang="und" data-browser-resolution-percent="__BROWSER_RESOLUTION_PERCENT__">
 	<head>
 		<meta charset="utf-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
 		<title></title>
+		<script id="editor-logging" type="application/json">__EDITOR_LOGGING__</script>
 		<script>
 			try {
 				const storedTheme = localStorage.getItem('dungeon-overlord-theme');
@@ -389,7 +390,6 @@
 							<select id="generationSize">
 								<option value="1024" data-label="generationSizeSmall"></option>
 								<option value="2048" data-label="generationSizeMedium" selected></option>
-								<option value="4096" data-label="generationSizeLarge"></option>
 							</select>
 						</label>
 						<label class="field">

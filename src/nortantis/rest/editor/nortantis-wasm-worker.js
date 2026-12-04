@@ -67,12 +67,28 @@ async function handle(op, payload, reportProgress) {
         await resources(java);
         return {capabilities};
     }
-    if (op === 'openProject') {
+    if (op === 'openProject' || op === 'openStoredProject') {
         sessionId = null;
         await resources(java);
-        const result = await java.openProject(new Uint8Array(payload.projectBytes), payload.projectResolution || 0, reportProgress);
+        const projectBytes = new Uint8Array(payload.projectBytes);
+        const result = op === 'openStoredProject'
+            ? await java.openStoredProject(projectBytes, payload.resolutionScale, reportProgress)
+            : await java.openProject(projectBytes, payload.projectResolution || 0, reportProgress);
         sessionId = payload.sessionId;
         return result;
+    }
+    if (op === 'generateProject') {
+        await resources(java);
+        const {size, blank, regionCount, locale, title, resolutionScale} = payload;
+        const result = await java.generateProject(size, blank, regionCount || 0, locale, title, resolutionScale, reportProgress);
+        sessionId = payload.sessionId;
+        return result;
+    }
+    if (op === 'renderProject') {
+        await resources(java);
+        const {projectBytes, mimeType, maxDimensionPixels} = payload;
+        const image = await java.renderProject(new Uint8Array(projectBytes), mimeType, maxDimensionPixels);
+        return {image};
     }
     if (!sessionId || payload.sessionId !== sessionId) throw new Error('Editor session changed');
     if (op === 'currentProject') return {handled:true, projectBytes:transferableCopy(await java.currentProject())};

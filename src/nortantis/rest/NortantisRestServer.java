@@ -256,7 +256,11 @@ public class NortantisRestServer
 			boolean editorShell = contentType.startsWith("text/html");
 			if (editorShell)
 			{
-				body = new String(body, StandardCharsets.UTF_8).replace("__EDITOR_ASSET_BASE__", EDITOR_ASSET_BASE).getBytes(StandardCharsets.UTF_8);
+				body = new String(body, StandardCharsets.UTF_8)
+						.replace("__EDITOR_ASSET_BASE__", EDITOR_ASSET_BASE)
+						.replace("__BROWSER_RESOLUTION_PERCENT__", Double.toString(browserResolutionPercent))
+						.replace("__EDITOR_LOGGING__", clientLoggingJson())
+						.getBytes(StandardCharsets.UTF_8);
 			}
 			exchange.getResponseHeaders().set("Cache-Control", versioned && !editorShell ? "public, max-age=31536000, immutable" : "no-store");
 			send(exchange, 200, contentType, body);
@@ -532,12 +536,12 @@ public class NortantisRestServer
 		{
 			input = readJsonBody(exchange);
 			sessionId = input.get("sessionId") instanceof String ? ((String) input.get("sessionId")).trim() : "";
-			if (sessionId.isEmpty() || !(input.get("size") instanceof Number))
+			if (sessionId.isEmpty() || !(input.get("size") instanceof Number requestedSize))
 			{
 				throw new IllegalArgumentException("Missing generation parameters");
 			}
-			size = ((Number) input.get("size")).intValue();
-			if (size != 1024 && size != 2048 && size != 4096)
+			size = requestedSize.intValue();
+			if (!EditorProjectFactory.isSupportedEditorGenerationSize(size) || requestedSize.doubleValue() != size)
 			{
 				throw new IllegalArgumentException("Unsupported map size");
 			}

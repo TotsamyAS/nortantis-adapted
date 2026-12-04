@@ -95,6 +95,11 @@ public final class EditorProjectFactory
 		return 2048;
 	}
 
+	public static boolean isSupportedEditorGenerationSize(int size)
+	{
+		return size == 1024 || size == 2048;
+	}
+
 	private static int worldSizeForMapSize(int size)
 	{
 		if (size <= 1024)

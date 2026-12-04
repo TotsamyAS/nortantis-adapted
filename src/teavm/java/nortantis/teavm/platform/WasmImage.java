@@ -10,6 +10,7 @@ import org.teavm.jso.JSBody;
 import org.teavm.jso.JSBuffer;
 import org.teavm.jso.JSBufferType;
 import org.teavm.jso.JSObject;
+import org.teavm.jso.core.JSPromise;
 import org.teavm.jso.typedarrays.Uint8ClampedArray;
 
 /** CPU samples plus an on-demand OffscreenCanvas. Subimages share the original samples. */
@@ -29,6 +30,14 @@ public final class WasmImage extends Image
     private static native int bitmapHeight(JSObject bitmap);
     @JSBody(params={"canvas","bitmap"}, script="canvas.getContext('2d').drawImage(bitmap,0,0); bitmap.close();")
     private static native void drawBitmap(JSObject canvas, JSObject bitmap);
+
+    public JSPromise<JSObject> encode(String mimeType)
+    {
+        return encodeCanvas(canvas(), mimeType);
+    }
+
+    @JSBody(params={"canvas","mimeType"}, script="return canvas.convertToBlob({type:mimeType,quality:0.95});")
+    private static native JSPromise<JSObject> encodeCanvas(JSObject canvas, String mimeType);
     private final WasmImage root;
     final int xOffset, yOffset;
     private final int width, height;

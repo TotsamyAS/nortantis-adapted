@@ -36,7 +36,7 @@ public final class NortantisWasmEntrypoint
     }
     @JSExport public static String probe() {
         initialize();
-        return "{\"runtime\":\"teavm-wasm-gc\",\"projectValidation\":true,\"projectRoundTrip\":\"canonical\",\"generate\":false,\"render\":true,\"edit\":true,\"transport\":\"rgba\"}";
+        return "{\"runtime\":\"teavm-wasm-gc\",\"projectValidation\":true,\"projectRoundTrip\":\"canonical\",\"generate\":true,\"render\":true,\"edit\":true,\"transport\":\"rgba\"}";
     }
     @JSExport public static void installResource(String path,byte[] bytes) { WasmPlatformFactory.installResource(path,bytes); }
     @JSExport public static void initializeResources() { WasmPlatformFactory.initializeResources(); }
@@ -66,16 +66,81 @@ public final class NortantisWasmEntrypoint
             // The server may lower only the Worker copy's resolution for interactive rendering. Keep the canonical project resolution
             // separately so save/export serializes the original quality setting instead of persisting the browser performance knob.
             MapSettings settings=MapSettings.fromJsonWithoutPostLoadConversions(new String(bytes,StandardCharsets.UTF_8));
-            canonicalProjectResolution=Double.isFinite(projectResolution) && projectResolution > 0.0 ? projectResolution : settings.resolution;
-            EditorSession next=createSession(settings,null,message -> {
-                String phase=MapCreator.progressPhaseKey(message);
-                if(progress!=null && phase!=null) progress.report(phase);
-            });
-            if(session!=null) session.close();
-            session=next;
-            renderValid=true;
-            return result(fullBounds(),true,true);
+            double canonicalResolution=Double.isFinite(projectResolution) && projectResolution > 0.0 ? projectResolution : settings.resolution;
+            return replaceSession(settings,canonicalResolution,progress);
         });
+    }
+
+    @JSExport public static JSPromise<JSObject> openStoredProject(byte[] bytes,double resolutionScale,OpenProgress progress) {
+        return callAsync(() -> {
+            MapSettings settings=MapSettings.fromJson(new String(bytes,StandardCharsets.UTF_8));
+            double canonicalResolution=settings.resolution;
+            settings.resolution=(canonicalResolution==0.0 ? 1.0 : canonicalResolution)*resolutionScale;
+            return replaceSession(settings,canonicalResolution,progress);
+        });
+    }
+
+    @JSExport public static JSPromise<JSObject> renderProject(byte[] bytes,String mimeType,int maxDimensionPixels) {
+        return callAsync(() -> {
+            if(!"image/png".equals(mimeType) && !"image/jpeg".equals(mimeType))
+                throw new IllegalArgumentException("Unsupported map image format");
+            MapSettings settings=MapSettings.fromJson(new String(bytes,StandardCharsets.UTF_8));
+            Dimension limit=maxDimensionPixels > 0 ? new Dimension(maxDimensionPixels,maxDimensionPixels) : null;
+            MapParts parts=new MapParts();
+            MapCreator creator=new MapCreator();
+            creator.overrideMemoryMode(true);
+            try(Image image=creator.createMap(settings,limit,parts)) {
+                return ((WasmImage)image).encode(mimeType).await();
+            } finally {
+                parts.closeImages();
+            }
+        });
+    }
+
+    @JSExport public static JSPromise<JSObject> generateProject(int size,boolean blank,int regionCount,String locale,
+            String title,double resolutionScale,OpenProgress progress) {
+        return callAsync(() -> {
+            if(!EditorProjectFactory.isSupportedEditorGenerationSize(size)) throw new IllegalArgumentException("Unsupported map size");
+            initialize();
+            MapSettings settings=SettingsGenerator.generate(null);
+            EditorProjectFactory.applyDefaultProjectOptions(settings,size,blank,regionCount==0 ? null : regionCount,locale);
+            EditorProjectFactory.fitResolutionToExactSquareSize(settings,size);
+            double canonicalResolution=settings.resolution;
+            settings.resolution=canonicalResolution*resolutionScale;
+            if(title!=null && !title.isBlank()) NameCreator.forcedTitle.set(title.trim());
+            try {
+                return replaceSession(settings,canonicalResolution,progress);
+            } finally {
+                NameCreator.forcedTitle.remove();
+            }
+        });
+    }
+
+    private static JSObject replaceSession(MapSettings settings,double canonicalResolution,OpenProgress progress) {
+        EditorSession next=createSession(settings,null,message -> {
+            String phase=MapCreator.progressPhaseKey(message);
+            if(progress!=null && phase!=null) progress.report(phase);
+        });
+        EditorSession previous=session;
+        double previousResolution=canonicalProjectResolution;
+        boolean previousRenderValid=renderValid;
+        double[][] previousTopology=topologyState;
+        session=next;
+        canonicalProjectResolution=canonicalResolution;
+        renderValid=true;
+        JSObject frame;
+        try {
+            frame=result(fullBounds(),true,true);
+        } catch(RuntimeException | Error failure) {
+            session=previous;
+            canonicalProjectResolution=previousResolution;
+            renderValid=previousRenderValid;
+            topologyState=previousTopology;
+            next.close();
+            throw failure;
+        }
+        if(previous!=null) previous.close();
+        return frame;
     }
     private static EditorSession createSession(MapSettings settings,Dimension dimensions,java.util.function.Consumer<String> progress) {
         MapParts parts=new MapParts();

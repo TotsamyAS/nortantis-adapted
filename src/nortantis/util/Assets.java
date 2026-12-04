@@ -5,7 +5,6 @@ import nortantis.platform.Image;
 import nortantis.platform.PlatformFactory;
 import org.apache.commons.io.FileUtils;
 import org.apache.commons.io.FilenameUtils;
-import org.apache.commons.io.IOUtils;
 import org.apache.commons.lang3.StringUtils;
 
 import java.io.*;
@@ -530,7 +529,7 @@ public class Assets
 	{
 		try (InputStream inputStream = createInputStream(filePath))
 		{
-			return IOUtils.toString(inputStream, StandardCharsets.UTF_8);
+			return new String(inputStream.readAllBytes(), StandardCharsets.UTF_8);
 		}
 		catch (IOException e)
 		{
