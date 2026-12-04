@@ -57,6 +57,7 @@ public final class EditorProjectFactory
 		String validatedBiomes = ArtProfileVegetation.validateSelection(vegetationBiomes);
 		MapSettings settings = SettingsGenerator.generate(new Random(), artPack, null);
 		settings.vegetationBiomes = validatedBiomes;
+		settings.editorForestDensityPercent = 100;
 		if (explicitFamily)
 		{
 			settings.editorFantasyStyle = family;
@@ -116,6 +117,18 @@ public final class EditorProjectFactory
 		settings.worldSize = worldSizeForMapSize(size);
 		settings.regionCount = readRegionCount(requestedRegionCount, settings.worldSize, blank);
 		settings.resolution = MapSettings.defaultResolution;
+		if (size == 256 || size == 512)
+		{
+			// Use a 1024-pixel design space so fonts, strokes and effects scale with the small output.
+			// Outside border plus interior must both be multiples of four for exact quarter-size output.
+			settings.borderWidth = Math.min(64, Math.max(4, ((settings.borderWidth + 2) / 4) * 4));
+			int outsideBorder = settings.drawBorder && settings.borderPosition == BorderPosition.Outside_map ? settings.borderWidth * 2 : 0;
+			settings.generatedWidth = 1024 - outsideBorder;
+			settings.generatedHeight = settings.generatedWidth;
+			settings.resolution = size / 1024.0;
+			// Do not generate tens of thousands of frayed-edge polygons for a few hundred pixels.
+			settings.frayedBorderSize = Math.min(settings.frayedBorderSize, size == 256 ? 9 : 10);
+		}
 		if (blank)
 		{
 			settings.centerLandToWaterProbability = 0.0;
@@ -159,8 +172,17 @@ public final class EditorProjectFactory
 		return Font.create("Serif", font.getStyle(), font.getSize());
 	}
 
+	public static int validateForestDensity(double percent)
+	{
+		if (!Double.isFinite(percent) || percent != Math.rint(percent) || percent < 0 || percent > 200)
+			throw new IllegalArgumentException("Forest density must be an integer between 0 and 200");
+		return (int) percent;
+	}
+
 	public static int normalizeMapSize(int size)
 	{
+		if (size <= 256) return 256;
+		if (size <= 512) return 512;
 		if (size <= 1024)
 		{
 			return 1024;
@@ -174,11 +196,14 @@ public final class EditorProjectFactory
 
 	public static boolean isSupportedEditorGenerationSize(int size)
 	{
-		return size == 1024 || size == 2048;
+		return size == 256 || size == 512 || size == 1024 || size == 2048;
 	}
 
 	private static int worldSizeForMapSize(int size)
 	{
+		// Smaller maps need fewer polygons, not just fewer output pixels.
+		if (size <= 256) return 500;
+		if (size <= 512) return 1500;
 		if (size <= 1024)
 		{
 			return 4000;

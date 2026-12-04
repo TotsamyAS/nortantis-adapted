@@ -681,6 +681,12 @@ public class NortantisRestServer
 	{
 		int size = readMapSize(input);
 		boolean blank = Boolean.TRUE.equals(input.get("blank"));
+		Object forestDensity = input.get("forestDensityPercent");
+		if (forestDensity != null)
+		{
+			if (!(forestDensity instanceof Number)) throw new IllegalArgumentException("Forest density must be a number");
+			settings.editorForestDensityPercent = EditorProjectFactory.validateForestDensity(((Number) forestDensity).doubleValue());
+		}
 		Integer regionCount = null;
 		Object value = input.get("regionCount");
 		if (value != null)

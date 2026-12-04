@@ -759,7 +759,8 @@
 
 	function fillGenerationSizes() {
 		fillCompactDropdown('generationSize', [
-			['1024', label('generationSizeSmall')], ['2048', label('generationSizeMedium')]
+			['256', label('generationSizeTiny')], ['512', label('generationSizeSmall')],
+			['1024', label('generationSizeMedium')], ['2048', label('generationSizeLarge')]
 		]);
 	}
 
@@ -3216,6 +3217,7 @@
 		const selectedCityGroups = citySelection.join(',');
 		const fantasyStyle = generationFamily;
 		const vegetationBiomes = selectedVegetationBiomes(fantasyStyle);
+		const forestDensityPercent = Number(byId('generationForestDensity').value);
 		const previousWorkspaceReady = wasmSessionReady();
 		let workspaceReplaced = false;
 		showLoading(label('generating'), label('phaseStarting'), 1);
@@ -3231,7 +3233,7 @@
 					size,
 					blank,
 					regionCount,
-					artPack, vegetationBiomes, fantasyStyle, cityArtPack, cityGroup, selectedReliefPacks, selectedCityGroups,
+					artPack, vegetationBiomes, fantasyStyle, cityArtPack, cityGroup, selectedReliefPacks, selectedCityGroups, forestDensityPercent,
 					locale: state.locale || FALLBACK_LOCALE,
 					resolutionScale: browserResolutionScale
 				}, [], (phase) => {
@@ -3266,7 +3268,7 @@
 					size,
 					blank,
 					regionCount,
-					artPack, vegetationBiomes, fantasyStyle, cityArtPack, cityGroup, selectedReliefPacks, selectedCityGroups,
+					artPack, vegetationBiomes, fantasyStyle, cityArtPack, cityGroup, selectedReliefPacks, selectedCityGroups, forestDensityPercent,
 					locale: state.locale || FALLBACK_LOCALE
 				})
 			});
@@ -3610,6 +3612,9 @@
 		byId('iconPlace').classList.remove('active');
 		byId('treeRadiusField').hidden = false;
 		if (state.cursorPoint) updateBrushFeedback(state.cursorPoint);
+	};
+	byId('generationForestDensity').oninput = (event) => {
+		byId('generationForestDensityValue').value = `${event.target.value}%`;
 	};
 	byId('treeDensity').oninput = (event) => {
 		state.treeDensity = Number(event.target.value);

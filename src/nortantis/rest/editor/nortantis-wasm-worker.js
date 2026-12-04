@@ -80,8 +80,8 @@ async function handle(op, payload, reportProgress) {
     }
     if (op === 'generateProject') {
         await resources(java);
-        const {size, blank, regionCount, locale, title, resolutionScale, artPack, vegetationBiomes, fantasyStyle, cityArtPack, cityGroup, selectedReliefPacks, selectedCityGroups} = payload;
-        const result = await java.generateProject(size, blank, regionCount || 0, locale, title, resolutionScale, artPack || "nortantis", vegetationBiomes ?? "all", fantasyStyle ?? "", cityArtPack ?? "", cityGroup ?? "", selectedReliefPacks ?? "", selectedCityGroups ?? "", reportProgress);
+        const {size, blank, regionCount, locale, title, resolutionScale, artPack, vegetationBiomes, fantasyStyle, cityArtPack, cityGroup, selectedReliefPacks, selectedCityGroups, forestDensityPercent} = payload;
+        const result = await java.generateProject(size, blank, regionCount || 0, locale, title, resolutionScale, artPack || "nortantis", vegetationBiomes ?? "all", fantasyStyle ?? "", cityArtPack ?? "", cityGroup ?? "", selectedReliefPacks ?? "", selectedCityGroups ?? "", forestDensityPercent ?? 100, reportProgress);
         sessionId = payload.sessionId;
         return result;
     }

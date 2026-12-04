@@ -61,6 +61,7 @@ public class IconDrawer
 	private String customImagesPath;
 	private String artPackForNewMap;
 	private final String vegetationBiomes;
+	private final Integer editorForestDensityPercent;
 	private final String editorFantasyStyle;
 	private final String editorCityArtPack;
 	private final String editorReliefPacks;
@@ -100,6 +101,7 @@ public class IconDrawer
 		this.customImagesPath = settings.customImagesPath;
 		this.artPackForNewMap = settings.artPack;
 		this.vegetationBiomes = settings.vegetationBiomes;
+		this.editorForestDensityPercent = settings.editorForestDensityPercent;
 		this.editorFantasyStyle = settings.editorFantasyStyle;
 		this.editorCityArtPack = settings.editorCityArtPack;
 		this.editorReliefPacks = settings.editorReliefPacks;
@@ -1723,11 +1725,57 @@ public class IconDrawer
 
 			Logger.println("Adding cities.");
 			cities = addOrUnmarkCities();
+			// Only new editor-generated maps; never prune existing or manually painted trees.
+			if (editorForestDensityPercent != null) thinGeneratedTreesNearCities(cities);
 			result.setSecond(cities);
 
 			createDrawTasksForFreeIconsAndRemovedFailedIcons(warningLogger, null);
 			return result;
 		});
+	}
+
+	private void thinGeneratedTreesNearCities(List<IconDrawTask> cities)
+	{
+		if (cities.isEmpty() || editorForestDensityPercent == 0) return;
+		List<Rectangle> clearBounds = new ArrayList<>();
+		List<Rectangle> sparseBounds = new ArrayList<>();
+		for (IconDrawTask city : cities)
+		{
+			if (city == null) continue;
+			Rectangle bounds = city.getOrCreateContentBoundsPadded();
+			clearBounds.add(bounds.pad(meanPolygonWidth * 0.4, meanPolygonWidth * 0.4));
+			sparseBounds.add(bounds.pad(meanPolygonWidth * 3.0, meanPolygonWidth * 3.0));
+		}
+		if (clearBounds.isEmpty()) return;
+		List<FreeIcon> toRemove = new ArrayList<>();
+		for (FreeIcon tree : freeIcons)
+		{
+			if (tree.type != IconType.trees) continue;
+			IconDrawTask task = toIconDrawTask(tree);
+			if (task == null) continue;
+			long seed = 31L * tree.locationResolutionInvariant.hashCode() + tree.iconIndex;
+			if (shouldRemoveGeneratedTree(task.createBounds(), clearBounds, sparseBounds, seed))
+				toRemove.add(tree);
+		}
+		freeIcons.removeAll(toRemove);
+	}
+
+	static boolean shouldRemoveGeneratedTree(Rectangle bounds, List<Rectangle> clearBounds, List<Rectangle> sparseBounds, long seed)
+	{
+		boolean sparse = false;
+		for (int i = 0; i < clearBounds.size(); i++)
+		{
+			if (axisAlignedOverlap(bounds, clearBounds.get(i))) return true;
+			sparse |= axisAlignedOverlap(bounds, sparseBounds.get(i));
+		}
+		// Independent deterministic selection: do not advance the map generation RNG.
+		return sparse && new Random(seed).nextDouble() < 0.75;
+	}
+
+	private static boolean axisAlignedOverlap(Rectangle a, Rectangle b)
+	{
+		return a.getLeft() < b.getRight() && a.getRight() > b.getLeft()
+				&& a.getTop() < b.getBottom() && a.getBottom() > b.getTop();
 	}
 
 	/**
@@ -2078,6 +2126,8 @@ public class IconDrawer
 
 	public void addTrees()
 	{
+		if (editorForestDensityPercent != null && editorForestDensityPercent == 0) return;
+		double densityMultiplier = editorForestDensityPercent == null ? 1.0 : editorForestDensityPercent / 100.0;
 		String artPackForTrees;
 		if (!Assets.isExpandedArtPack(artPackForNewMap) && ImageCache.getInstance(artPackForNewMap, customImagesPath).getIconGroupsAsListsForType(IconType.trees).isEmpty())
 		{
@@ -2106,7 +2156,7 @@ public class IconDrawer
 					String group = ArtProfileVegetation.groupFor(entry.getKey(), c.biome);
 					if (group != null && entry.getValue().contains(group))
 					{
-						treesByCenter.put(c.index, new CenterTrees(entry.getKey(), group, ArtProfileVegetation.density(group), c.treeSeed));
+						treesByCenter.put(c.index, new CenterTrees(entry.getKey(), group, ArtProfileVegetation.density(group) * densityMultiplier, c.treeSeed));
 						break;
 					}
 				}
@@ -2123,7 +2173,7 @@ public class IconDrawer
 				String group = ArtProfileVegetation.groupFor(artPackForTrees, c.biome);
 				if (group != null && groups.contains(group) && ArtProfileVegetation.enabled(vegetationBiomes, c.biome) && canGenerateTreesOnCenter(c))
 				{
-					treesByCenter.put(c.index, new CenterTrees(artPackForTrees, group, ArtProfileVegetation.density(group), c.treeSeed));
+					treesByCenter.put(c.index, new CenterTrees(artPackForTrees, group, ArtProfileVegetation.density(group) * densityMultiplier, c.treeSeed));
 				}
 			}
 			convertTreesToFreeIcons(treesByCenter, new LoggerWarningLogger());
@@ -2144,7 +2194,7 @@ public class IconDrawer
 						{
 							if (canGenerateTreesOnCenter(c))
 							{
-								treesByCenter.put(c.index, new CenterTrees(artPackForTrees, iconGroupId, forest.density, c.treeSeed));
+								treesByCenter.put(c.index, new CenterTrees(artPackForTrees, iconGroupId, forest.density * densityMultiplier, c.treeSeed));
 							}
 						}
 					}
@@ -2165,7 +2215,7 @@ public class IconDrawer
 					{
 						if (canGenerateTreesOnCenter(c))
 						{
-							treesByCenter.put(c.index, new CenterTrees(artPackForTrees, iconGroupId, forest.density, c.treeSeed));
+							treesByCenter.put(c.index, new CenterTrees(artPackForTrees, iconGroupId, forest.density * densityMultiplier, c.treeSeed));
 						}
 					}
 				}

@@ -99,11 +99,12 @@ public final class NortantisWasmEntrypoint
     }
 
     @JSExport public static JSPromise<JSObject> generateProject(int size,boolean blank,int regionCount,String locale,
-            String title,double resolutionScale,String artPack,String vegetationBiomes,String fantasyStyle,String cityArtPack,String cityGroup,String selectedReliefPacks,String selectedCityGroups,OpenProgress progress) {
+            String title,double resolutionScale,String artPack,String vegetationBiomes,String fantasyStyle,String cityArtPack,String cityGroup,String selectedReliefPacks,String selectedCityGroups,double forestDensityPercent,OpenProgress progress) {
         return callAsync(() -> {
             if(!EditorProjectFactory.isSupportedEditorGenerationSize(size)) throw new IllegalArgumentException("Unsupported map size");
             initialize();
             MapSettings settings=EditorProjectFactory.generateSettings(artPack,vegetationBiomes,fantasyStyle,cityArtPack,cityGroup,selectedReliefPacks,selectedCityGroups);
+            settings.editorForestDensityPercent=EditorProjectFactory.validateForestDensity(forestDensityPercent);
             EditorProjectFactory.applyDefaultProjectOptions(settings,size,blank,regionCount==0 ? null : regionCount,locale);
             EditorProjectFactory.fitResolutionToExactSquareSize(settings,size);
             double canonicalResolution=settings.resolution;
