@@ -2407,6 +2407,17 @@ public final class EditorCommands
 	}
 
 
+	public static Set<Center> selectCentersForBrushPreview(WorldGraph graph, Point point, double radius, Object type)
+	{
+		if ("icon.center.set".equals(type))
+		{
+			// Match the single-cell placement command, including clicks on the map border.
+			Center center = graph.findClosestCenter(point, true);
+			return center == null ? Set.of() : Set.of(center);
+		}
+		return selectCentersForBrush(graph, point, radius);
+	}
+
 	public static String brushSelectionJson(Set<Center> selected, EditorSession session)
 	{
 		StringBuilder result = new StringBuilder("{\"ok\":true,\"sessionReady\":true,\"metadata\":");

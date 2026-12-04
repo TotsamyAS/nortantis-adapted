@@ -40,6 +40,9 @@
 					d="M20.985 12.486A9 9 0 1 1 11.514 3.015c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.4Z"
 				/>
 			</symbol>
+			<symbol id="icon-check" viewBox="0 0 24 24">
+				<path d="m20 6-11 11-5-5" />
+			</symbol>
 			<symbol id="icon-arrow-left" viewBox="0 0 24 24">
 				<path d="m12 19-7-7 7-7" />
 				<path d="M19 12H5" />
@@ -385,13 +388,25 @@
 					<section class="tool-view" data-tool-panel="generation">
 						<h2 data-label="generation"></h2>
 						<p class="muted" data-label="generationHint"></p>
-						<label class="field">
-							<span data-label="mapSize"></span>
-							<select id="generationSize">
-								<option value="1024" data-label="generationSizeSmall"></option>
-								<option value="2048" data-label="generationSizeMedium" selected></option>
-							</select>
-						</label>
+						<div class="field">
+							<span id="generationSizeLabel" data-label="mapSize"></span>
+							<div id="generationSizeDropdown" class="text-style-select compact-select" data-open="false">
+								<button
+									id="generationSizeTrigger"
+									class="text-style-trigger"
+									type="button"
+									aria-haspopup="listbox"
+									aria-expanded="false"
+									aria-controls="generationSizeMenu"
+									aria-labelledby="generationSizeLabel generationSizeValue"
+								>
+									<span id="generationSizeValue" class="text-style-sample"></span>
+									<svg class="text-style-chevron" aria-hidden="true"><use href="#icon-chevron-down" /></svg>
+								</button>
+								<div id="generationSizeMenu" class="text-style-menu compact-select-menu" role="listbox" aria-labelledby="generationSizeLabel" hidden></div>
+								<input id="generationSize" type="hidden" value="2048" />
+							</div>
+						</div>
 						<label class="field">
 							<span data-label="regionCount"></span>
 							<input

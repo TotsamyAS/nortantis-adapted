@@ -316,7 +316,9 @@
 		if (state.renameProjectCandidate) {
 			byId('renameProjectName').value = state.renameProjectCandidate.name;
 		}
+		for (const id of styledDropdownIds) closeDropdown(id);
 		fillTextTypes();
+		fillGenerationSizes();
 		renderRegionPalette();
 		setRegionColor(state.regionColor);
 		renderHostState();
@@ -610,14 +612,16 @@
 		return Number.isFinite(size) ? `${family} В· ${Math.round(size)}` : family;
 	}
 
-	function textTypeDropdownIsOpen() {
-		return byId('textTypeDropdown')?.dataset.open === 'true';
+	const styledDropdownIds = ['textType', 'generationSize'];
+
+	function dropdownIsOpen(id) {
+		return byId(`${id}Dropdown`)?.dataset.open === 'true';
 	}
 
-	function positionTextTypeMenu() {
-		const dropdown = byId('textTypeDropdown');
-		const menu = byId('textTypeMenu');
-		const trigger = byId('textTypeTrigger');
+	function positionDropdownMenu(id) {
+		const dropdown = byId(`${id}Dropdown`);
+		const menu = byId(`${id}Menu`);
+		const trigger = byId(`${id}Trigger`);
 		const panel = document.querySelector('.tool-panel');
 		if (!dropdown || !menu || !trigger || !panel || menu.hidden) return;
 
@@ -645,10 +649,10 @@
 		menu.style.bottom = placeTop ? `${panelBounds.bottom - triggerBounds.top + gap}px` : 'auto';
 	}
 
-	function closeTextTypeDropdown({ restoreFocus = false } = {}) {
-		const dropdown = byId('textTypeDropdown');
-		const menu = byId('textTypeMenu');
-		const trigger = byId('textTypeTrigger');
+	function closeDropdown(id, { restoreFocus = false } = {}) {
+		const dropdown = byId(`${id}Dropdown`);
+		const menu = byId(`${id}Menu`);
+		const trigger = byId(`${id}Trigger`);
 		if (!dropdown || !menu || !trigger) return;
 		dropdown.dataset.open = 'false';
 		menu.hidden = true;
@@ -662,17 +666,20 @@
 		if (restoreFocus) trigger.focus();
 	}
 
-	function openTextTypeDropdown({ focusSelected = false } = {}) {
-		const dropdown = byId('textTypeDropdown');
-		const menu = byId('textTypeMenu');
-		const trigger = byId('textTypeTrigger');
+	function openDropdown(id, { focusSelected = false } = {}) {
+		const dropdown = byId(`${id}Dropdown`);
+		const menu = byId(`${id}Menu`);
+		const trigger = byId(`${id}Trigger`);
 		const panel = document.querySelector('.tool-panel');
 		if (!dropdown || !menu || !trigger || !panel || !menu.children.length) return;
+		for (const other of styledDropdownIds) {
+			if (other !== id) closeDropdown(other);
+		}
 		if (menu.parentElement !== panel) panel.append(menu);
 		dropdown.dataset.open = 'true';
 		menu.hidden = false;
 		trigger.setAttribute('aria-expanded', 'true');
-		positionTextTypeMenu();
+		positionDropdownMenu(id);
 		if (focusSelected) {
 			(
 				menu.querySelector('[aria-selected="true"]') || menu.querySelector('.text-style-option')
@@ -701,11 +708,54 @@
 		if (notify) select.dispatchEvent(new Event('change', { bubbles: true }));
 	}
 
-	function moveTextTypeFocus(current, direction) {
-		const options = [...byId('textTypeMenu').querySelectorAll('.text-style-option')];
-		if (!options.length) return;
-		const index = Math.max(0, options.indexOf(current));
-		options[(index + direction + options.length) % options.length].focus();
+	function handleDropdownOptionKeydown(id, button, event) {
+		const options = [...byId(`${id}Menu`).querySelectorAll('.text-style-option')];
+		const index = options.indexOf(button);
+		if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+			event.preventDefault();
+			const direction = event.key === 'ArrowDown' ? 1 : -1;
+			options[(index + direction + options.length) % options.length]?.focus();
+		}
+		if (event.key === 'Home' || event.key === 'End') {
+			event.preventDefault();
+			options[event.key === 'Home' ? 0 : options.length - 1]?.focus();
+		}
+		if (event.key === 'Escape' || event.key === 'Tab') {
+			if (event.key === 'Escape') event.preventDefault();
+			closeDropdown(id, { restoreFocus: true });
+		}
+	}
+
+	function fillGenerationSizes() {
+		const input = byId('generationSize');
+		const menu = byId('generationSizeMenu');
+		const entries = [
+			['1024', label('generationSizeSmall')],
+			['2048', label('generationSizeMedium')]
+		];
+		function choose(value) {
+			input.value = value;
+			byId('generationSizeValue').textContent = entries.find(([key]) => key === value)?.[1] || value;
+			menu.querySelectorAll('.text-style-option').forEach((option) => {
+				option.setAttribute('aria-selected', String(option.dataset.value === value));
+			});
+		}
+		menu.replaceChildren();
+		for (const [value, text] of entries) {
+			const button = document.createElement('button');
+			button.type = 'button';
+			button.className = 'text-style-option';
+			button.dataset.value = value;
+			button.setAttribute('role', 'option');
+			button.textContent = text;
+			button.onclick = () => {
+				choose(value);
+				closeDropdown('generationSize', { restoreFocus: true });
+			};
+			button.onkeydown = (event) => handleDropdownOptionKeydown('generationSize', button, event);
+			menu.append(button);
+		}
+		choose(input.value);
 	}
 
 	function fillTextTypes() {
@@ -742,27 +792,13 @@
 			const check = document.createElement('span');
 			check.className = 'text-style-option-check';
 			check.setAttribute('aria-hidden', 'true');
-			check.textContent = 'вњ“';
+			check.innerHTML = iconUse('check');
 			button.append(copy, check);
 			button.onclick = () => {
 				setTextTypeValue(value, { notify: true });
-				closeTextTypeDropdown({ restoreFocus: true });
+				closeDropdown('textType', { restoreFocus: true });
 			};
-			button.onkeydown = (event) => {
-				if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-					event.preventDefault();
-					moveTextTypeFocus(button, event.key === 'ArrowDown' ? 1 : -1);
-				}
-				if (event.key === 'Home' || event.key === 'End') {
-					event.preventDefault();
-					const options = menu.querySelectorAll('.text-style-option');
-					options[event.key === 'Home' ? 0 : options.length - 1]?.focus();
-				}
-				if (event.key === 'Escape' || event.key === 'Tab') {
-					if (event.key === 'Escape') event.preventDefault();
-					closeTextTypeDropdown({ restoreFocus: event.key === 'Escape' });
-				}
-			};
+			button.onkeydown = (event) => handleDropdownOptionKeydown('textType', button, event);
 			menu.append(button);
 		});
 		setTextTypeValue(state.labels.textTypes[current] ? current : 'Other_mountains');
@@ -772,7 +808,7 @@
 		state.metadata = metadata || null;
 		state.canUndo = Boolean(metadata?.canUndo);
 		state.canRedo = Boolean(metadata?.canRedo);
-		closeTextTypeDropdown();
+		closeDropdown('textType');
 		fillTextTypes();
 		renderHistoryControls();
 		renderViewControls();
@@ -1541,60 +1577,6 @@
 		}
 	}
 
-	function topologyCandidates(point, radius) {
-		if (!topologyReady()) return [];
-		const { grid, cellSize, keyFor } = state.topology;
-		const minGridX = Math.floor((point.x - radius) / cellSize);
-		const maxGridX = Math.floor((point.x + radius) / cellSize);
-		const minGridY = Math.floor((point.y - radius) / cellSize);
-		const maxGridY = Math.floor((point.y + radius) / cellSize);
-		const candidates = new Map();
-		for (let gridX = minGridX; gridX <= maxGridX; gridX += 1) {
-			for (let gridY = minGridY; gridY <= maxGridY; gridY += 1) {
-				for (const polygon of grid.get(keyFor(gridX, gridY)) || [])
-					candidates.set(polygon.index, polygon);
-			}
-		}
-		return [...candidates.values()];
-	}
-
-	function selectTopologyPolygons(point, radius) {
-		const startedAt = performance.now();
-		const radiusSquared = radius * radius;
-		const candidates = topologyCandidates(point, radius);
-		const selected = candidates.filter((polygon) => {
-			const centerDx = polygon.center[0] - point.x;
-			const centerDy = polygon.center[1] - point.y;
-			if (centerDx * centerDx + centerDy * centerDy <= radiusSquared) return true;
-			return polygon.points.some(([x, y]) => {
-				const dx = x - point.x;
-				const dy = y - point.y;
-				return dx * dx + dy * dy <= radiusSquared;
-			});
-		});
-		if (!selected.length && state.topology?.polygons.length) {
-			let closest = null;
-			let closestDistance = Number.POSITIVE_INFINITY;
-			for (const polygon of candidates.length ? candidates : state.topology.polygons) {
-				const dx = polygon.center[0] - point.x;
-				const dy = polygon.center[1] - point.y;
-				const distance = dx * dx + dy * dy;
-				if (distance < closestDistance) {
-					closest = polygon;
-					closestDistance = distance;
-				}
-			}
-			if (closest) selected.push(closest);
-		}
-		clientLog('TOPOLOGY_LOGGING', 'selection:local', {
-			durationMs: Math.round((performance.now() - startedAt) * 100) / 100,
-			candidateCount: candidates.length,
-			selectedCount: selected.length,
-			radius
-		});
-		return selected;
-	}
-
 	function optimisticContext() {
 		return optimisticMap?.getContext('2d') || null;
 	}
@@ -1629,10 +1611,10 @@
 		}
 	}
 
-	function clearOptimisticState() {
+	function clearOptimisticState({ preserveIconGesture = false } = {}) {
 		state.optimisticCells.clear();
 		state.terrainGesture = null;
-		state.iconGesture = null;
+		if (!preserveIconGesture) state.iconGesture = null;
 		optimisticContext()?.clearRect(0, 0, optimisticMap.width, optimisticMap.height);
 	}
 
@@ -1708,7 +1690,7 @@
 			state.brushPolygons.forEach((polygon) => appendOverlayPolygon(polygon, 'brush-cell'));
 		}
 		const brush = brushFeedback();
-		if (brush && state.cursorPoint) {
+		if (brush?.radius > 0 && state.cursorPoint) {
 			const point = projectToPreview(state.cursorPoint);
 			const radius = (brush.radius / state.metadata.width) * map.width;
 			const circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
@@ -1795,18 +1777,24 @@
 	}
 
 	function brushFeedback() {
-		if (state.activeTool === 'terrain') return { radius: state.terrainRadius / 2, exact: true };
+		if (state.activeTool === 'terrain')
+			return { radius: state.terrainRadius / 2, selectionType: 'terrain.brush' };
 		if (
 			state.activeTool === 'provinces' &&
 			(state.provinceMode === 'boundaryDraw' || state.provinceMode === 'boundaryErase')
 		)
-			return { radius: state.boundaryRadius, exact: false };
-		if (state.activeTool === 'lines') return { radius: state.lineRadius, exact: false };
-		if (
-			state.activeTool === 'icons' &&
-			(state.iconMode === 'erase' || state.selectedAsset?.type === 'trees')
-		)
-			return { radius: state.treeRadius / 2, exact: true };
+			return { radius: state.boundaryRadius };
+		if (state.activeTool === 'lines') return { radius: state.lineRadius };
+		if (state.activeTool === 'icons') {
+			const mode = iconBrushKind();
+			if (mode)
+				return {
+					radius: state.iconGesture?.radius ?? state.treeRadius / 2,
+					selectionType: mode === 'erase' ? 'relief.erase' : 'trees.brush'
+				};
+			// Relief/city placement is a single click, so preview only its target cell.
+			if (state.selectedAsset) return { radius: 0, selectionType: 'icon.center.set' };
+		}
 		return null;
 	}
 
@@ -1824,26 +1812,15 @@
 	function updateBrushFeedback(point, measureInput = true) {
 		state.cursorPoint = point;
 		const brush = brushFeedback();
-		if (!brush?.exact || !state.sessionId) {
+		if (!brush?.selectionType || !state.sessionId) {
 			invalidateBrushSelection();
 			renderOverlay();
 			return;
 		}
 
-		// Terrain/forest use canonical connected centers and noisy edges. Keep the last exact
-		// contour visible while the cursor circle moves, rather than clearing it on every input.
-		const useCanonicalSelection =
-			state.activeTool === 'terrain' ||
-			state.activeTool === 'icons' && state.iconMode !== 'erase' && state.selectedAsset?.type === 'trees';
-		if (!useCanonicalSelection && state.activeTool !== 'terrain' && topologyReady()) {
-			invalidateBrushSelection();
-			if (!state.drawing || state.activeTool !== 'icons') {
-				state.brushPolygons = selectTopologyPolygons(point, brush.radius);
-			}
-			renderOverlay();
-			return;
-		}
-		const type = state.activeTool === 'icons' ? 'trees.brush' : 'terrain.brush';
+		// All asset and terrain brushes use canonical connected centers and noisy edges.
+		// Keep the last exact contour while the next selection is queued in the Worker.
+		const type = brush.selectionType;
 		const context = `${state.workspaceRequestId}:${type}:${brush.radius}:${state.iconMode}`;
 		if (brushSelectionContext !== context) {
 			invalidateBrushSelection();
@@ -1870,8 +1847,7 @@
 		const brush = brushFeedback();
 		return request.version === brushSelectionVersion && request.sessionId === state.sessionId &&
 			request.workspaceRequestId === state.workspaceRequestId && state.cursorPoint !== null &&
-			brush?.exact && request.radius === brush.radius &&
-			request.type === (state.activeTool === 'icons' ? 'trees.brush' : 'terrain.brush') &&
+			request.type === brush?.selectionType && request.radius === brush.radius &&
 			request.context === `${state.workspaceRequestId}:${request.type}:${brush.radius}:${state.iconMode}` &&
 			(state.activeTool === 'terrain' || state.activeTool === 'icons');
 	}
@@ -1889,6 +1865,7 @@
 			state.brushPolygons = Array.isArray(json.polygons) ? json.polygons : [];
 			state.brushEdges = Array.isArray(json.edges) ? json.edges : [];
 			clientLog('GESTURE_BATCH_LOGGING', 'brush:selection', {
+				type: request.type,
 				selectionMs: Math.round(performance.now() - request.requestedAt),
 				polygonCount: state.brushPolygons.length
 			});
@@ -2176,6 +2153,7 @@
 		if (!state.sessionId && !ALWAYS_AVAILABLE_TOOLS.has(tool)) return;
 		if (state.terrainGesture) cancelTerrainGesture();
 		if (state.iconGesture) cancelIconGesture();
+		for (const id of styledDropdownIds) closeDropdown(id);
 		state.activeTool = tool;
 		state.boundaryPoints = [];
 		state.linePoints = [];
@@ -2245,7 +2223,7 @@
 					previous.payload.type === payload.type &&
 					previous.payload.historyGroup === payload.historyGroup
 				) {
-					if (payload.type === 'terrain.stroke') {
+					if (['terrain.stroke', 'trees.stroke', 'relief.erase.stroke'].includes(payload.type)) {
 						// Keep every sample while one frame is rendering; replacing a
 						// queued stroke would leave holes in a fast drag.
 						payload = { ...payload, points: [...previous.payload.points, ...payload.points] };
@@ -2305,11 +2283,29 @@
                     });
                 }
             }
+            if (item.sessionId === state.sessionId && result.rgba instanceof ArrayBuffer &&
+                ['trees.stroke', 'relief.erase.stroke'].includes(item.payload?.type) &&
+                clientLoggingEnabled('GESTURE_BATCH_LOGGING')) {
+                const workspaceRequestId = state.workspaceRequestId;
+                requestAnimationFrame(() => {
+                    if (workspaceRequestId !== state.workspaceRequestId || item.sessionId !== state.sessionId) return;
+                    clientLog('GESTURE_BATCH_LOGGING', 'icons:patch-frame', {
+                        type: item.payload.type,
+                        historyGroup: item.payload.historyGroup,
+                        pointCount: item.payload.points.length,
+                        queueMs: Math.round(startedAt - item.queuedAt),
+                        workerRoundTripMs: Math.round(receivedAt - startedAt),
+                        enqueueToPatchFrameMs: Math.round(performance.now() - item.queuedAt),
+                        whileDrawing: state.iconGesture?.historyGroup === item.payload.historyGroup
+                    });
+                });
+            }
             if (item.sessionId === state.sessionId && result.changed) {
                 state.dirty = true;
                 setStatus(label('unsaved'));
                 if (item.kind !== 'edit') {
-                    clearOptimisticState();
+                    // A new icon stroke may already be queued behind this history operation.
+                    clearOptimisticState({ preserveIconGesture: true });
                     state.selectedText = null; state.textDragPoint = null;
                     byId('deleteText').disabled = true; byId('textValue').value = '';
                     renderOverlay();
@@ -2339,6 +2335,7 @@
 
 	function applyHistory(action) {
 		if (action !== 'undo' && action !== 'redo') return Promise.resolve(null);
+		if (state.iconGesture) cancelIconGesture();
 		return enqueueEditorOperation('history', action);
 	}
 
@@ -2450,15 +2447,10 @@
 	}
 
 	function addIconGestureSample(gesture, point) {
-		if (gesture.points.length >= MAX_ICON_STROKE_POINTS) return;
+		if (gesture.sampleCount >= MAX_ICON_STROKE_POINTS) return;
 		gesture.points.push([point.x, point.y]);
+		gesture.sampleCount += 1;
 		gesture.lastPoint = point;
-		// Forest placement is previewed by the same canonical Worker query as terrain. Do not overlay the client-topology polygon fill here:
-		// center.corners is not an ordered render contour and produced the misleading triangle fan seen during forest strokes.
-		if (gesture.mode === 'trees' || !topologyReady()) return;
-		const polygons = selectTopologyPolygons(point, gesture.radius);
-		polygons.forEach((polygon) => gesture.centerIds.add(polygon.index));
-		addOptimisticPolygons(polygons, gesture.mode, gesture.token);
 	}
 
 	function startIconGesture(point) {
@@ -2469,7 +2461,11 @@
 			mode,
 			radius: state.treeRadius / 2,
 			points: [],
-			centerIds: new Set(),
+			sampleCount: 0,
+			historyGroup: state.historyGroup,
+			sessionId: state.sessionId,
+			workspaceRequestId: state.workspaceRequestId,
+			pending: null,
 			lastPoint: null,
 			startedAt: performance.now(),
 			asset: state.selectedAsset ? { ...state.selectedAsset } : null,
@@ -2479,9 +2475,11 @@
 		addIconGestureSample(gesture, point);
 		clientLog('GESTURE_BATCH_LOGGING', 'icons:start', {
 			token: gesture.token,
+			historyGroup: gesture.historyGroup,
 			mode,
 			radius: gesture.radius
 		});
+		flushIconGesture(gesture);
 	}
 
 	function appendIconGesture(point) {
@@ -2490,6 +2488,7 @@
 		const previous = gesture.lastPoint;
 		if (!previous) {
 			addIconGestureSample(gesture, point);
+			flushIconGesture(gesture);
 			return;
 		}
 		const distance = Math.hypot(point.x - previous.x, point.y - previous.y);
@@ -2497,7 +2496,7 @@
 		if (distance < spacing) return;
 		const steps = Math.min(
 			Math.ceil(distance / spacing),
-			MAX_ICON_STROKE_POINTS - gesture.points.length
+			MAX_ICON_STROKE_POINTS - gesture.sampleCount
 		);
 		for (let step = 1; step <= steps; step += 1) {
 			const ratio = step / steps;
@@ -2506,52 +2505,52 @@
 				y: previous.y + (point.y - previous.y) * ratio
 			});
 		}
+		flushIconGesture(gesture);
 	}
 
-	async function finishIconGesture() {
-		const gesture = state.iconGesture;
-		state.iconGesture = null;
-		if (!gesture?.points.length) return;
-		const optimisticCommit = {
-			kind: 'icons',
-			token: gesture.token,
-			mode: gesture.mode,
-			centerIds: [...gesture.centerIds]
+	function flushIconGesture(gesture) {
+		if (!gesture.points.length || gesture.sessionId !== state.sessionId ||
+			gesture.workspaceRequestId !== state.workspaceRequestId) return;
+		const points = gesture.points.splice(0);
+		const command = {
+			type: gesture.mode === 'erase' ? 'relief.erase.stroke' : 'trees.stroke',
+			historyGroup: gesture.historyGroup,
+			radius: gesture.radius,
+			points
 		};
-		const command =
-			gesture.mode === 'erase'
-				? { type: 'relief.erase.stroke', radius: gesture.radius, points: gesture.points }
-				: {
-						type: 'trees.stroke',
-						radius: gesture.radius,
-						points: gesture.points,
-						artPack: gesture.asset?.artPack,
-						treeType: gesture.asset?.group,
-						density: gesture.density
-					};
+		if (gesture.mode === 'trees') {
+			command.artPack = gesture.asset?.artPack;
+			command.treeType = gesture.asset?.group;
+			command.density = gesture.density;
+		}
 		clientLog('GESTURE_BATCH_LOGGING', 'icons:flush', {
 			token: gesture.token,
+			historyGroup: gesture.historyGroup,
 			mode: gesture.mode,
-			pointCount: gesture.points.length,
-			optimisticCenterCount: gesture.centerIds.size,
+			pointCount: points.length,
+			sampleCount: gesture.sampleCount,
 			gestureElapsedMs: Math.round(performance.now() - gesture.startedAt)
 		});
-		await sendEdit(command, false, { optimisticCommit });
+		// Use real Nortantis patches during the drag, not a polygon fill. The shared
+		// queue merges unsent samples while a patch renders and keeps one undo group.
+		gesture.pending = sendEdit(command, true);
+	}
+
+	function finishIconGesture() {
+		const gesture = state.iconGesture;
+		state.iconGesture = null;
+		if (!gesture) return;
+		flushIconGesture(gesture);
+		return gesture.pending;
 	}
 
 	function cancelIconGesture() {
 		const gesture = state.iconGesture;
 		state.iconGesture = null;
 		if (!gesture) return;
-		settleOptimisticCommit(
-			{
-				kind: 'icons',
-				token: gesture.token,
-				centerIds: [...gesture.centerIds],
-				mode: gesture.mode
-			},
-			false
-		);
+		// Like terrain, already submitted samples remain committed on tool switches.
+		state.drawing = false;
+		if (state.historyGroup === gesture.historyGroup) state.historyGroup = null;
 		clientLog('GESTURE_BATCH_LOGGING', 'icons:cancel', {
 			token: gesture.token,
 			pointCount: gesture.points.length
@@ -3207,36 +3206,40 @@
 	};
 	byId('textValue').onchange = () =>
 		void updateSelectedText({ text: byId('textValue').value.trim() });
-	byId('textTypeTrigger').onclick = () => {
-		const isOpen = byId('textTypeDropdown').dataset.open === 'true';
-		if (isOpen) closeTextTypeDropdown();
-		else openTextTypeDropdown();
-	};
-	byId('textTypeTrigger').onkeydown = (event) => {
-		if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-			event.preventDefault();
-			openTextTypeDropdown({ focusSelected: true });
-		}
-		if (event.key === 'Escape') closeTextTypeDropdown();
-	};
+	for (const id of styledDropdownIds) {
+		const trigger = byId(`${id}Trigger`);
+		trigger.onclick = () => {
+			if (dropdownIsOpen(id)) closeDropdown(id);
+			else openDropdown(id, { focusSelected: true });
+		};
+		trigger.onkeydown = (event) => {
+			if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+				event.preventDefault();
+				openDropdown(id, { focusSelected: true });
+			}
+			if (event.key === 'Escape') closeDropdown(id);
+			if (event.key === 'Tab') closeDropdown(id);
+		};
+	}
 	document.addEventListener('pointerdown', (event) => {
-		const dropdown = byId('textTypeDropdown');
-		const menu = byId('textTypeMenu');
-		if (!dropdown?.contains(event.target) && !menu?.contains(event.target)) closeTextTypeDropdown();
+		for (const id of styledDropdownIds) {
+			const dropdown = byId(`${id}Dropdown`);
+			const menu = byId(`${id}Menu`);
+			if (!dropdown?.contains(event.target) && !menu?.contains(event.target)) closeDropdown(id);
+		}
 
 		const colorPicker = byId('regionColorPicker');
 		if (regionColorPickerIsOpen() && !colorPicker?.contains(event.target)) closeRegionColorPicker();
 	});
-	document.querySelector('.tool-panel-scroll')?.addEventListener(
-		'scroll',
-		() => {
-			if (textTypeDropdownIsOpen()) positionTextTypeMenu();
-		},
-		{ passive: true }
-	);
-	window.addEventListener('resize', () => {
-		if (textTypeDropdownIsOpen()) positionTextTypeMenu();
+	function repositionOpenDropdowns() {
+		for (const id of styledDropdownIds) {
+			if (dropdownIsOpen(id)) positionDropdownMenu(id);
+		}
+	}
+	document.querySelector('.tool-panel-scroll')?.addEventListener('scroll', repositionOpenDropdowns, {
+		passive: true
 	});
+	window.addEventListener('resize', repositionOpenDropdowns);
 	byId('themeToggle').onclick = toggleTheme;
 	byId('undoEdit').onclick = () => void applyHistory('undo');
 	byId('redoEdit').onclick = () => void applyHistory('redo');
@@ -3393,7 +3396,7 @@
 			state.textDragPoint = point;
 			renderOverlay();
 		}
-		if (state.activeTool === 'icons' && state.drawing && iconBrushKind()) appendIconGesture(point);
+		if (state.activeTool === 'icons' && state.drawing && state.iconGesture) appendIconGesture(point);
 	});
 
 	async function finishPointer() {
@@ -3401,6 +3404,7 @@
 		const workspaceRequestId = state.workspaceRequestId;
 		const terrainFinish =
 			state.activeTool === 'terrain' && state.drawing ? finishTerrainGesture() : null;
+		const iconHistoryGroup = state.iconGesture?.historyGroup;
 		const iconFinish = state.activeTool === 'icons' && state.drawing ? finishIconGesture() : null;
 		if (state.activeTool === 'terrain' || state.activeTool === 'icons') state.drawing = false;
 		if (state.activeTool === 'provinces' && state.drawing) {
@@ -3428,7 +3432,16 @@
 					});
 			});
 		}
-		if (iconFinish) await iconFinish;
+		if (iconFinish) {
+			const result = await iconFinish;
+			if (result?.handled && clientLoggingEnabled('GESTURE_BATCH_LOGGING')) requestAnimationFrame(() => {
+				if (workspaceRequestId === state.workspaceRequestId)
+					clientLog('GESTURE_BATCH_LOGGING', 'icons:release-frame', {
+						historyGroup: iconHistoryGroup,
+						releaseToFrameMs: Math.round(performance.now() - releasedAt), changed: result.changed
+					});
+			});
+		}
 	}
 	canvas.addEventListener('pointerup', () => void finishPointer());
 	canvas.addEventListener('pointercancel', () => void finishPointer());
@@ -3497,7 +3510,12 @@
 				void applyHistory(historyAction);
 				return;
 			}
-			if (editingText || event.target instanceof HTMLSelectElement) return;
+			if (
+				editingText ||
+				event.target instanceof HTMLSelectElement ||
+				(event.target instanceof Element &&
+					event.target.closest('.text-style-trigger, .text-style-menu'))
+			) return;
 			if (event.code === 'Space') {
 				state.space = true;
 				event.preventDefault();

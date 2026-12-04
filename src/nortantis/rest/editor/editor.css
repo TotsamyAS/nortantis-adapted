@@ -1397,6 +1397,17 @@ input[type='range']::-moz-range-thumb {
 		0 10px 26px rgba(0, 0, 0, 0.2);
 }
 
+/* Compact variant for ordinary values, without a font preview. */
+.compact-select .text-style-trigger,
+.compact-select-menu .text-style-option {
+	min-height: 40px;
+}
+
+.compact-select .text-style-sample,
+.compact-select-menu .text-style-option {
+	font: inherit;
+}
+
 .text-style-trigger-copy {
 	min-width: 0;
 	display: grid;
@@ -1533,8 +1544,21 @@ input[type='range']::-moz-range-thumb {
 	border-radius: 50%;
 	color: transparent;
 	background: rgba(0, 0, 0, 0.18);
-	font-size: 13px;
-	font-weight: 800;
+}
+
+.text-style-option-check svg {
+	width: 14px;
+	height: 14px;
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 2.5;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+	opacity: 0;
+}
+
+.text-style-option[aria-selected='true'] .text-style-option-check svg {
+	opacity: 1;
 }
 
 .text-style-option[aria-selected='true'] .text-style-option-check {

@@ -1126,8 +1126,9 @@ public class NortantisRestServer
 			JSONObject input = (JSONObject) new JSONParser().parse(new InputStreamReader(exchange.getRequestBody(), StandardCharsets.UTF_8));
 			String sessionId = (String) input.get("sessionId");
 			JSONObject command = (JSONObject) input.get("command");
-			forestSelection = command != null && "trees.brush".equals(command.get("type"));
-			if (sessionId == null || sessionId.isBlank() || command == null || !("terrain.brush".equals(command.get("type")) || forestSelection))
+			Object type = command == null ? null : command.get("type");
+			forestSelection = "trees.brush".equals(type);
+			if (sessionId == null || sessionId.isBlank() || !("terrain.brush".equals(type) || forestSelection || "relief.erase".equals(type) || "icon.center.set".equals(type)))
 			{
 				send(exchange, 400, "application/json", "{\"ok\":false,\"error\":\"invalid\"}".getBytes(StandardCharsets.UTF_8));
 				return;
@@ -1153,7 +1154,7 @@ public class NortantisRestServer
 				double x = commandX * resolution - borderPadding;
 				double y = commandY * resolution - borderPadding;
 				double radius = commandRadius * resolution;
-				Set<Center> selected = selectCentersForBrush(session.mapParts.graph, new Point(x, y), radius);
+				Set<Center> selected = selectCentersForBrushPreview(session.mapParts.graph, new Point(x, y), radius, type);
 				result = brushSelectionJson(selected, session);
 				if (forestSelection ? isForestsLoggingEnabled() : isBrushLoggingEnabled())
 				{

@@ -295,9 +295,10 @@ public final class NortantisWasmEntrypoint
                 case "region-color" -> regionColorJson(session.settings,session.mapParts.graph,command,true,borderPadding(session));
                 case "text-pick" -> textPickJson(session,command);
                 case "icons" -> iconAssetsJson(session.settings);
-                case "brush-selection" -> brushSelectionJson(selectCentersForBrush(session.mapParts.graph,
+                case "brush-selection" -> brushSelectionJson(selectCentersForBrushPreview(session.mapParts.graph,
                         readGraphPointScaled(session.settings,command,true,borderPadding(session)),
-                        ((Number)command.get("radius")).doubleValue()*session.settings.resolution),session);
+                        ((Number)command.get("radius")).doubleValue()*(session.settings.resolution == 0.0 ? 1.0 : session.settings.resolution),
+                        command.get("type")),session);
                 case "path-preview" -> pathPreview(command);
                 default -> throw new IllegalArgumentException("Unknown editor query: "+operation);
             };
