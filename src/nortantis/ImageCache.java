@@ -293,6 +293,7 @@ public class ImageCache
 			{
 				alpha = defaultAlpha;
 			}
+			alpha = adjustAlphaForExpandedNaturalArtPacks(alpha, iconType);
 			icon = getImageWithAppliedAlpha(icon, alpha);
 
 			double width;
@@ -310,6 +311,27 @@ public class ImageCache
 		}
 
 		return imagesAndMasks;
+	}
+
+
+	private int adjustAlphaForExpandedNaturalArtPacks(int alpha, IconType iconType)
+	{
+		if (!isExpandedNaturalArtPack(iconType))
+		{
+			return alpha;
+		}
+
+		return Math.max(1, Math.min(255, (int) Math.round(alpha * 0.7)));
+	}
+
+	private boolean isExpandedNaturalArtPack(IconType iconType)
+	{
+		if (artPack == null || !artPack.startsWith("do-"))
+		{
+			return false;
+		}
+
+		return iconType == IconType.trees || iconType == IconType.mountains || iconType == IconType.hills;
 	}
 
 	private Tuple2<Image, Double> findIconToUseForReferenceWhenSizingOtherIcons(IconType iconType, String groupName, Map<String, FilenameParams> baseNamesToParams)
