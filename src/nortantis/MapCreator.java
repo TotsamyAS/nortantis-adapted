@@ -45,6 +45,27 @@ public class MapCreator implements WarningLogger
 	private Boolean memoryModeOverride;
 	private boolean cacheMapBeforeAddingTextInLowMemoryMode;
 	private final Consumer<String> progressListener;
+	// Opt-in diagnostics for the interactive WASM renderer, not full map generation/export.
+	private Map<String, Long> incrementalTiming;
+
+	public void enableIncrementalTiming()
+	{
+		incrementalTiming = new LinkedHashMap<>();
+	}
+
+	public Map<String, Long> getIncrementalTiming()
+	{
+		return incrementalTiming == null ? Collections.emptyMap() : incrementalTiming;
+	}
+
+	private long incrementalTimingMark(String stage, long startedAt)
+	{
+		if (incrementalTiming == null) return 0;
+		long now = System.currentTimeMillis();
+		incrementalTiming.merge(stage, now - startedAt, Long::sum);
+		return now;
+	}
+
 
 	/**
 	 * Override the memory mode for testing. Pass null to clear the override and resume normal behavior.
@@ -251,6 +272,7 @@ public class MapCreator implements WarningLogger
 	public IntRectangle incrementalUpdateForCentersAndEdges(final MapSettings settings, MapParts mapParts, Image fullSizedMap, Set<Integer> centersChangedIds, Set<Integer> edgesChangedIds,
 			boolean isLowPriorityChange, boolean terrainEffectsMayHaveChanged)
 	{
+		long stageStartedAt = incrementalTiming == null ? 0 : System.currentTimeMillis();
 		Set<Center> centersChanged;
 		if (centersChangedIds != null)
 		{
@@ -266,6 +288,7 @@ public class MapCreator implements WarningLogger
 			centersChanged.addAll(mapParts.graph.getCentersFromEdgeIds(edgesChangedIds));
 		}
 
+		stageStartedAt = incrementalTimingMark("selectionMs", stageStartedAt);
 		applyRegionEdits(mapParts.graph, settings.edits);
 		// Apply river edits before center edits because applying center edits smoothes region boundaries, which depends on rivers.
 		migrateLegacyRiversIfNeeded(settings, mapParts.graph);
@@ -273,6 +296,7 @@ public class MapCreator implements WarningLogger
 		Set<Center> centersChangedThatAffectedLandOrRegionBoundaries = applyCenterEdits(mapParts.graph, settings.edits, getCenterEditsForCenters(settings.edits, centersChanged),
 				settings.areRegionBoundariesVisible(), settings.resolution);
 
+		stageStartedAt = incrementalTimingMark("graphMs", stageStartedAt);
 		Rectangle centersChangedBounds = WorldGraph.getBoundingBox(centersChanged);
 
 		if (centersChangedBounds == null)
@@ -356,12 +380,14 @@ public class MapCreator implements WarningLogger
 			}
 		}
 
+		stageStartedAt = incrementalTimingMark("dependenciesMs", stageStartedAt);
 		mapParts.iconDrawer = new IconDrawer(mapParts.graph, new Random(), settings);
 		Rectangle iconChangeBounds = mapParts.iconDrawer.addOrUpdateIconsFromEdits(settings.edits, centersChanged, replaceBounds, this);
 		replaceBounds = Rectangle.add(replaceBounds, iconChangeBounds);
 
 		replaceBounds = replaceBounds.floor();
 
+		incrementalTimingMark("iconPreparationMs", stageStartedAt);
 		return incrementalUpdateBounds(settings, mapParts, fullSizedMap, replaceBounds, effectsPadding, textDrawer, false);
 	}
 
@@ -381,6 +407,12 @@ public class MapCreator implements WarningLogger
 		// that draw them, and we need those to be included in the snippet to
 		// replace.
 		Rectangle drawBounds = replaceBounds.pad(effectsPadding, effectsPadding).floor();
+		long stageStartedAt = incrementalTiming == null ? 0 : System.currentTimeMillis();
+		if (incrementalTiming != null)
+		{
+			incrementalTiming.put("drawWidth", (long) drawBounds.width);
+			incrementalTiming.put("drawHeight", (long) drawBounds.height);
+		}
 
 		IntRectangle boundsInSourceToCopyFrom = new IntRectangle((int) replaceBounds.x - (int) drawBounds.x, (int) replaceBounds.y - (int) drawBounds.y, (int) replaceBounds.width,
 				(int) replaceBounds.height);
@@ -401,6 +433,7 @@ public class MapCreator implements WarningLogger
 
 			checkForCancel();
 
+			stageStartedAt = incrementalTimingMark("drawDependenciesMs", stageStartedAt);
 			// Draw mask for land vs ocean.
 			Image landMask = Image.create((int) drawBounds.width, (int) drawBounds.height, ImageType.Binary);
 			try (Painter p = landMask.createPainter())
@@ -410,6 +443,7 @@ public class MapCreator implements WarningLogger
 
 			checkForCancel();
 
+			stageStartedAt = incrementalTimingMark("landMaskMs", stageStartedAt);
 			Image landTextureSnippet;
 			if (settings.landColor.hasTransparency())
 			{
@@ -446,6 +480,7 @@ public class MapCreator implements WarningLogger
 
 			checkForCancel();
 
+			stageStartedAt = incrementalTimingMark("landShadingMs", stageStartedAt);
 			if (settings.drawRegionBoundaries)
 			{
 				try (Painter p = mapSnippet.createPainter(DrawQuality.High))
@@ -469,6 +504,7 @@ public class MapCreator implements WarningLogger
 
 			checkForCancel();
 
+			stageStartedAt = incrementalTimingMark("regionRiverOceanMs", stageStartedAt);
 			// Add shading and waves to ocean along coastlines
 			Image oceanWaves;
 			Image oceanShading;
@@ -491,6 +527,7 @@ public class MapCreator implements WarningLogger
 
 			checkForCancel();
 
+			stageStartedAt = incrementalTimingMark("oceanEffectsMs", stageStartedAt);
 			// Draw coastlines.
 			{
 				try (Painter p = mapSnippet.createPainter(DrawQuality.High))
@@ -518,6 +555,7 @@ public class MapCreator implements WarningLogger
 
 			checkForCancel();
 
+			stageStartedAt = incrementalTimingMark("pathsAndGridMs", stageStartedAt);
 			// Draw icons
 			mapParts.iconDrawer.drawIcons(iconsToDraw, mapSnippet, landBackground, landTextureSnippet, oceanWithWavesAndShading, drawBounds);
 
@@ -530,11 +568,13 @@ public class MapCreator implements WarningLogger
 
 			checkForCancel();
 
+			stageStartedAt = incrementalTimingMark("iconsMs", stageStartedAt);
 			textBackground = updateLandMaskAndCreateTextBackground(settings, mapParts.graph, landMask, iconsToDraw, settings.drawRegionColors ? landColoredBeforeAddingIconColors : landTextureSnippet,
 					oceanTextureSnippet, mapParts.background, oceanWaves, oceanShading, coastShading, mapParts.iconDrawer, centersToDraw, drawBounds);
 
 			checkForCancel();
 
+			stageStartedAt = incrementalTimingMark("textBackgroundMs", stageStartedAt);
 			// Update the snippet in mapParts.textBackground because the Fonts tab uses that as part of speeding up text re-drawing.
 			ImageHelper.getInstance().copySnippetFromSourceAndPasteIntoTarget(mapParts.textBackground, textBackground, replaceBounds.upperLeftCorner().toIntPoint(), boundsInSourceToCopyFrom, 0);
 
@@ -550,12 +590,14 @@ public class MapCreator implements WarningLogger
 			textBackground = mapParts.textBackground.copySubImage(drawBounds.toIntRectangle());
 		}
 
+		stageStartedAt = incrementalTimingMark("cacheUpdateMs", stageStartedAt);
 		if (settings.drawText)
 		{
 			textDrawer.drawTextFromEdits(mapSnippet, textBackground, mapParts.graph, drawBounds);
 		}
 		textDrawer.updateTextBoundsIfNeeded(mapParts.graph);
 
+		stageStartedAt = incrementalTimingMark("textMs", stageStartedAt);
 		IntPoint drawBoundsUpperLeftCornerAdjustedForBorder = new IntPoint(drawBounds.upperLeftCorner().toIntPoint().x + mapParts.background.getBorderPaddingScaledByResolution(),
 				drawBounds.upperLeftCorner().toIntPoint().y + mapParts.background.getBorderPaddingScaledByResolution());
 
@@ -627,6 +669,7 @@ public class MapCreator implements WarningLogger
 			}
 		}
 
+		incrementalTimingMark("compositionMs", stageStartedAt);
 		int scaledBorderWidth = settings.drawBorder && settings.borderPosition == BorderPosition.Outside_map ? (int) (settings.borderWidth * settings.resolution) : 0;
 		IntRectangle bounds = replaceBounds.toIntRectangle();
 		return new IntRectangle(bounds.x + scaledBorderWidth, bounds.y + scaledBorderWidth, bounds.width, bounds.height);

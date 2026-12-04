@@ -2016,26 +2016,35 @@ public final class EditorCommands
 		return nortantis.platform.Color.create(red, green, blue);
 	}
 
-	public static void applyCenterTerrainEdit(MapSettings settings, Center center, String mode, Integer regionIdToExpand)
+	public static boolean applyCenterTerrainEdit(MapSettings settings, Center center, String mode, Integer regionIdToExpand)
 	{
-		CenterEdit edit = settings.edits.centerEdits.get(center.index);
+		CenterEdit previous = settings.edits.centerEdits.get(center.index);
+		CenterEdit edit = previous;
 		if (edit == null)
 		{
 			edit = new CenterEdit(center.index, center.isWater, center.isLake, center.region != null ? center.region.id : null, null, null);
 		}
+		CenterEdit next;
 		if ("water".equals(mode))
 		{
-			settings.edits.centerEdits.put(edit.index, new CenterEdit(edit.index, true, false, null, edit.icon, null));
+			next = new CenterEdit(edit.index, true, false, null, edit.icon, null);
 		}
 		else if ("land".equals(mode))
 		{
 			Integer regionId = edit.regionId != null ? edit.regionId : regionIdToExpand;
-			settings.edits.centerEdits.put(edit.index, new CenterEdit(edit.index, false, false, regionId, edit.icon, edit.trees));
+			next = new CenterEdit(edit.index, false, false, regionId, edit.icon, edit.trees);
 		}
 		else
 		{
 			throw new IllegalArgumentException("Unknown terrain brush mode: " + mode);
 		}
+		// Preserve missing-edit initialization; otherwise compare every persisted field, not just isWater.
+		if (next.equals(previous))
+		{
+			return false;
+		}
+		settings.edits.centerEdits.put(edit.index, next);
+		return true;
 	}
 
 
@@ -2758,11 +2767,14 @@ public final class EditorCommands
 			}
 			for (Center center : selected)
 			{
-				changedIds.add(center.index);
-				applyCenterTerrainEdit(session.settings, center, mode, regionIdToExpand);
+				boolean changed = applyCenterTerrainEdit(session.settings, center, mode, regionIdToExpand);
 				if (!sharedSettings)
 				{
-					applyCenterTerrainEdit(persistedSettings, center, mode, regionIdToExpand);
+					changed |= applyCenterTerrainEdit(persistedSettings, center, mode, regionIdToExpand);
+				}
+				if (changed)
+				{
+					changedIds.add(center.index);
 				}
 			}
 		}

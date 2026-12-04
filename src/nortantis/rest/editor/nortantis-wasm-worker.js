@@ -101,7 +101,7 @@ async function handle(op, payload, reportProgress) {
 self.onmessage = event => {
     const {id, op, payload = {}} = event.data || {};
     if (!id || !op) return;
-    (op === 'iconPreview' ? previewQueue : operationQueue).push({id, op, payload});
+    (op === 'iconPreview' ? previewQueue : operationQueue).push({id, op, payload, queuedAt:performance.now()});
     void processQueue();
 };
 
@@ -110,10 +110,11 @@ async function processQueue() {
     processing = true;
     // Async decoding yields. Never enter Java concurrently; thumbnails yield to editor operations.
     while (operationQueue.length || previewQueue.length) {
-        const {id, op, payload} = operationQueue.shift() || previewQueue.shift();
+        const {id, op, payload, queuedAt} = operationQueue.shift() || previewQueue.shift();
         const startedAt = performance.now();
         try {
             const result = await handle(op, payload, phase => self.postMessage({id, phase}));
+            const transferStartedAt = performance.now();
             const transfer = [];
             if (result.rgba && ArrayBuffer.isView(result.rgba)) {
                 // WasmImage.rgba returns fresh getImageData storage, never Wasm memory.
@@ -125,7 +126,9 @@ async function processQueue() {
             if (result.projectBytes instanceof ArrayBuffer) transfer.push(result.projectBytes);
             self.postMessage({id, ok:true, result}, transfer);
             log('request:success', {op, durationMs:Math.round(performance.now()-startedAt),
-                ...(op === 'edit' ? {width:result.width, height:result.height,
+                queueMs:Math.round(startedAt-queuedAt),
+                ...(op === 'edit' ? {changed:result.changed, width:result.width, height:result.height,
+                    transferPostMs:Math.round(performance.now()-transferStartedAt),
                     polygonCount:result.polygons?.length || 0, polygonUpdates:result.polygonUpdates?.length || 0} : {})});
         } catch (error) {
             self.postMessage({id, ok:false, error:errorText(error)});

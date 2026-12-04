@@ -1561,8 +1561,10 @@ public class NortantisRestServer
 			Integer regionIdToExpand = "land".equals(mode) ? findOrCreateLandRegionId(settings, graph, point, selected) : null;
 			for (Center center : selected)
 			{
-				changedIds.add(center.index);
-				applyCenterTerrainEdit(settings, center, mode, regionIdToExpand);
+				if (applyCenterTerrainEdit(settings, center, mode, regionIdToExpand))
+				{
+					changedIds.add(center.index);
+				}
 			}
 		}
 		if (isBrushLoggingEnabled())
@@ -1669,6 +1671,10 @@ public class NortantisRestServer
 				return null;
 			}
 
+			if (changedIds.isEmpty() && ("terrain.brush".equals(command.get("type")) || "terrain.stroke".equals(command.get("type"))))
+			{
+				return null;
+			}
 			long redrawStartedAt = System.nanoTime();
 			IntRectangle updateBounds = new MapCreator().incrementalUpdateForCentersAndEdges(session.settings, session.mapParts, session.map, changedIds, null, false);
 			IncrementalPreview preview = createIncrementalPreview(session.map, updateBounds);

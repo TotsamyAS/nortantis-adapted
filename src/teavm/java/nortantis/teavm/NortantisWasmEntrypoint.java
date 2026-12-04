@@ -184,15 +184,25 @@ public final class NortantisWasmEntrypoint
                     textChanged.add(settings.edits.text.get(textIndex).deepCopy());
                 boolean firstRegionPaint=isRegionColorCommand(command) && !settings.drawRegionColors;
                 Set<Integer> changed;
-                if(type.equals("terrain.stroke") || type.equals("terrain.brush"))
+                boolean terrain=type.equals("terrain.stroke") || type.equals("terrain.brush");
+                if(terrain)
                     changed=applyTerrainCommandToSession(settings,command,session,true);
                 else if(isRepeatedBrushCommand(command))
                     changed=applyRepeatedBrushCommand(settings,session.mapParts.graph,command,true,borderPadding(session));
                 else changed=applyMapToolCommand(settings,session.mapParts.graph,command,true,borderPadding(session));
                 long appliedAt=System.currentTimeMillis();
+                // Only terrain commands have a precise change set. Other tools may change settings without center IDs.
+                if(terrain && changed.isEmpty()) {
+                    JSObject response=result(null,false,false,false);
+                    editTiming(type,(int)(copiedAt-startedAt),(int)(appliedAt-copiedAt),0,
+                        (int)(System.currentTimeMillis()-appliedAt),0,false,0);
+                    return response;
+                }
                 IntRectangle bounds=null;
+                int renderPasses=0;
                 if(firstRegionPaint) {
                     renderStarted=true;
+                    renderPasses=1;
                     EditorSession next=createSession(settings,session.maxDimensions,null);
                     next.copyHistoryFrom(session);
                     session.close(); session=next;
@@ -200,6 +210,8 @@ public final class NortantisWasmEntrypoint
                 } else {
                     renderStarted=true;
                     MapCreator creator=new MapCreator();
+                    creator.enableIncrementalTiming();
+                    long passStartedAt=System.currentTimeMillis();
                     if(isTextCommand(command)) {
                         if(type.equals("text.add")) textChanged.add(settings.edits.text.get(settings.edits.text.size()-1));
                         else if(type.equals("text.update") && textIndex>=0 && textIndex<settings.edits.text.size()) textChanged.add(settings.edits.text.get(textIndex));
@@ -208,16 +220,28 @@ public final class NortantisWasmEntrypoint
                         if(textBoundsWereCurrent) settings.edits.textBoundsNeedRefresh=false;
                         if(!textChanged.isEmpty()) bounds=creator.incrementalUpdateText(settings,session.mapParts,session.map,textChanged);
                     } else bounds=creator.incrementalUpdateForCentersAndEdges(settings,session.mapParts,session.map,changed,null,false,!isIconPlacementCommand(type));
+                    if(bounds!=null) {
+                        renderPasses++;
+                        logRenderPass(creator,renderPasses,passStartedAt,bounds);
+                    }
                     // Coastline smoothing/dashed borders can schedule a second, larger repaint.
-                    if(!creator.centersToRedrawLowPriority.isEmpty())
-                        bounds=union(bounds,creator.incrementalUpdateForCentersAndEdges(settings,session.mapParts,session.map,
-                            new HashSet<>(creator.centersToRedrawLowPriority.keySet()),null,true));
+                    if(!creator.centersToRedrawLowPriority.isEmpty()) {
+                        passStartedAt=System.currentTimeMillis();
+                        creator.enableIncrementalTiming();
+                        IntRectangle second=creator.incrementalUpdateForCentersAndEdges(settings,session.mapParts,session.map,
+                            new HashSet<>(creator.centersToRedrawLowPriority.keySet()),null,true);
+                        if(second!=null) {
+                            renderPasses++;
+                            logRenderPass(creator,renderPasses,passStartedAt,second);
+                            bounds=union(bounds,second);
+                        }
+                    }
                 }
                 long renderedAt=System.currentTimeMillis();
                 session.commitHistory(historyBefore,command);
-                JSObject response=result(bounds,true,firstRegionPaint,commandMayChangeTopology(type));
+                JSObject response=result(bounds,true,firstRegionPaint,commandMayChangeTopology(type),true);
                 editTiming(type,(int)(copiedAt-startedAt),(int)(appliedAt-copiedAt),
-                    (int)(renderedAt-appliedAt),(int)(System.currentTimeMillis()-renderedAt),changed.size());
+                    (int)(renderedAt-appliedAt),(int)(System.currentTimeMillis()-renderedAt),changed.size(),true,renderPasses);
                 return response;
             } catch(Exception error) {
                 session.settings=rollback;
@@ -281,8 +305,14 @@ public final class NortantisWasmEntrypoint
             return parseJson(json);
         });
     }
-    @JSBody(params={"type","snapshotMs","commandMs","renderMs","responseMs","centers"},script="console.debug('[nortantis-teavm-java] edit:timing', {type:type,snapshotMs:snapshotMs,commandMs:commandMs,renderMs:renderMs,responseMs:responseMs,centers:centers});")
-    private static native void editTiming(String type,int snapshotMs,int commandMs,int renderMs,int responseMs,int centers);
+    @JSBody(params={"type","snapshotMs","commandMs","renderMs","responseMs","centers","changed","renderPasses"},script="console.debug('[nortantis-teavm-java] edit:timing', {type:type,snapshotMs:snapshotMs,commandMs:commandMs,renderMs:renderMs,responseMs:responseMs,centers:centers,changed:changed,renderPasses:renderPasses});")
+    private static native void editTiming(String type,int snapshotMs,int commandMs,int renderMs,int responseMs,int centers,boolean changed,int renderPasses);
+    private static void logRenderPass(MapCreator creator,int pass,long startedAt,IntRectangle bounds) {
+        renderPassTiming(pass,(int)(System.currentTimeMillis()-startedAt),bounds.width,bounds.height,
+            JSONObject.toJSONString(creator.getIncrementalTiming()));
+    }
+    @JSBody(params={"pass","durationMs","replaceWidth","replaceHeight","stages"},script="console.debug('[nortantis-teavm-java] render:pass', {pass:pass,durationMs:durationMs,replaceWidth:replaceWidth,replaceHeight:replaceHeight,stages:JSON.parse(stages)});")
+    private static native void renderPassTiming(int pass,int durationMs,int replaceWidth,int replaceHeight,String stages);
     @JSBody(params="json",script="return JSON.parse(json);")
     private static native JSObject parseJson(String json);
     @JSBody(params="bytes",script="return new Uint8Array(bytes);")
@@ -362,13 +392,24 @@ public final class NortantisWasmEntrypoint
         return result(bounds,changed,includeTopology,true);
     }
     private static JSObject result(IntRectangle bounds,boolean changed,boolean includeTopology,boolean topologyMayHaveChanged) {
+        return result(bounds,changed,includeTopology,topologyMayHaveChanged,false);
+    }
+    private static JSObject result(IntRectangle bounds,boolean changed,boolean includeTopology,boolean topologyMayHaveChanged,boolean logTiming) {
         IntRectangle clipped=bounds==null ? null : bounds.findIntersection(fullBounds());
         if(clipped!=null && clipped.isEmpty()) clipped=null;
+        long startedAt=logTiming ? System.currentTimeMillis() : 0;
         Uint8ClampedArray rgba=clipped==null ? null : ((WasmImage)session.map).rgba(clipped);
+        long rgbaAt=logTiming ? System.currentTimeMillis() : 0;
         String polygons=includeTopology ? topologyChanges(true) : changed && topologyMayHaveChanged ? topologyChanges(false) : null;
-        return frame(rgba,clipped==null ? 0 : clipped.x,clipped==null ? 0 : clipped.y,clipped==null ? 0 : clipped.width,
+        long topologyAt=logTiming ? System.currentTimeMillis() : 0;
+        JSObject response=frame(rgba,clipped==null ? 0 : clipped.x,clipped==null ? 0 : clipped.y,clipped==null ? 0 : clipped.width,
             clipped==null ? 0 : clipped.height,metadata(),includeTopology ? polygons : null,includeTopology ? null : polygons,changed);
+        if(logTiming) frameTiming((int)(rgbaAt-startedAt),(int)(topologyAt-rgbaAt),(int)(System.currentTimeMillis()-topologyAt),
+            clipped==null ? 0 : clipped.width,clipped==null ? 0 : clipped.height);
+        return response;
     }
+    @JSBody(params={"rgbaMs","topologyMs","frameMs","width","height"},script="console.debug('[nortantis-teavm-java] frame:timing', {rgbaMs:rgbaMs,topologyMs:topologyMs,frameMs:frameMs,patchWidth:width,patchHeight:height,patchArea:width*height});")
+    private static native void frameTiming(int rgbaMs,int topologyMs,int frameMs,int width,int height);
     @JSBody(params={"rgba","x","y","width","height","metadata","topology","updates","changed"},script="return {handled:true,ok:true,rgba:rgba,x:x,y:y,width:width,height:height,metadata:JSON.parse(metadata),polygons:topology===null?null:JSON.parse(topology),polygonUpdates:updates===null?null:JSON.parse(updates),changed:changed};")
     private static native JSObject frame(Uint8ClampedArray rgba,int x,int y,int width,int height,String metadata,String topology,String updates,boolean changed);
 }

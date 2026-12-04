@@ -146,7 +146,9 @@
 		exportHostStarted: false,
 		workspaceRequestId: 0
 	};
-	let brushSelectionTimer = 0;
+	let brushSelectionFrame = 0;
+	let brushSelectionContext = null;
+	let brushFeedbackStartedAt = null;
 	let brushSelectionVersion = 0;
 	let brushSelectionPending = false;
 	let queuedBrushSelection = null;
@@ -1166,6 +1168,8 @@
             updateTopology(result.polygonUpdates);
         }
         if (!state.hasFit) fit(); else applyTransform();
+        if (state.cursorPoint && (Array.isArray(result.polygons) || result.polygonUpdates?.length))
+            updateBrushFeedback(state.cursorPoint, false);
         renderOverlay();
     }
 
@@ -1396,6 +1400,8 @@
 	}
 
 	function resetTopology() {
+		invalidateBrushSelection();
+		state.cursorPoint = null;
 		topologyRequestVersion += 1;
 		state.topology = null;
 		state.topologySessionId = null;
@@ -1670,6 +1676,12 @@
 		overlayRenderFrame = requestAnimationFrame(() => {
 			overlayRenderFrame = 0;
 			renderOverlayNow();
+			if (brushFeedbackStartedAt !== null) {
+				clientLog('GESTURE_BATCH_LOGGING', 'brush:feedback-frame', {
+					inputToOverlayMs: Math.round(performance.now() - brushFeedbackStartedAt)
+				});
+				brushFeedbackStartedAt = null;
+			}
 		});
 	}
 
@@ -1798,84 +1810,94 @@
 		return null;
 	}
 
-	function updateBrushFeedback(point) {
+	function invalidateBrushSelection() {
+		if (brushSelectionFrame) cancelAnimationFrame(brushSelectionFrame);
+		brushSelectionFrame = 0;
+		brushSelectionVersion += 1;
+		brushSelectionContext = null;
+		queuedBrushSelection = null;
+		brushFeedbackStartedAt = null;
+		state.brushPolygons = [];
+		state.brushEdges = [];
+	}
+
+	function updateBrushFeedback(point, measureInput = true) {
 		state.cursorPoint = point;
 		const brush = brushFeedback();
 		if (!brush?.exact || !state.sessionId) {
-			state.brushPolygons = [];
-			state.brushEdges = [];
+			invalidateBrushSelection();
 			renderOverlay();
 			return;
 		}
 
-		// Terrain and forest placement both use the canonical Java selection in the Worker, including noisy-edge outlines. That keeps the
-		// highlighted cells identical to the centers which the corresponding edit command will actually change. Other icon brushes can
-		// still use the already-loaded client topology for immediate feedback.
+		// Terrain/forest use canonical connected centers and noisy edges. Keep the last exact
+		// contour visible while the cursor circle moves, rather than clearing it on every input.
 		const useCanonicalSelection =
 			state.activeTool === 'terrain' ||
-			(state.activeTool === 'icons' && state.iconMode !== 'erase' && state.selectedAsset?.type === 'trees');
+			state.activeTool === 'icons' && state.iconMode !== 'erase' && state.selectedAsset?.type === 'trees';
 		if (!useCanonicalSelection && state.activeTool !== 'terrain' && topologyReady()) {
-			if (state.drawing && state.activeTool === 'icons') {
-				state.brushPolygons = [];
-				state.brushEdges = [];
-				renderOverlay();
-				return;
+			invalidateBrushSelection();
+			if (!state.drawing || state.activeTool !== 'icons') {
+				state.brushPolygons = selectTopologyPolygons(point, brush.radius);
 			}
-			state.brushPolygons = selectTopologyPolygons(point, brush.radius);
-			state.brushEdges = [];
-			window.clearTimeout(brushSelectionTimer);
-			brushSelectionVersion += 1;
-			queuedBrushSelection = null;
 			renderOverlay();
 			return;
 		}
-		state.brushPolygons = [];
-		state.brushEdges = [];
-		renderOverlay();
-		window.clearTimeout(brushSelectionTimer);
-		const version = ++brushSelectionVersion;
 		const type = state.activeTool === 'icons' ? 'trees.brush' : 'terrain.brush';
-		brushSelectionTimer = window.setTimeout(
-			() => requestBrushSelection({ point, radius: brush.radius, type, version }),
-			45
-		);
+		const context = `${state.workspaceRequestId}:${type}:${brush.radius}:${state.iconMode}`;
+		if (brushSelectionContext !== context) {
+			invalidateBrushSelection();
+			brushSelectionContext = context;
+		}
+		if (measureInput && brushFeedbackStartedAt === null) brushFeedbackStartedAt = performance.now();
+		renderOverlay();
+		queuedBrushSelection = { point, radius: brush.radius, type, version: brushSelectionVersion,
+			sessionId: state.sessionId, workspaceRequestId: state.workspaceRequestId, context, requestedAt: performance.now() };
+		scheduleBrushSelection();
+	}
+
+	function scheduleBrushSelection() {
+		if (brushSelectionFrame || brushSelectionPending || !queuedBrushSelection) return;
+		brushSelectionFrame = requestAnimationFrame(() => {
+			brushSelectionFrame = 0;
+			const request = queuedBrushSelection;
+			queuedBrushSelection = null;
+			if (request && isCurrentBrushSelection(request)) void requestBrushSelection(request);
+		});
+	}
+
+	function isCurrentBrushSelection(request) {
+		const brush = brushFeedback();
+		return request.version === brushSelectionVersion && request.sessionId === state.sessionId &&
+			request.workspaceRequestId === state.workspaceRequestId && state.cursorPoint !== null &&
+			brush?.exact && request.radius === brush.radius &&
+			request.type === (state.activeTool === 'icons' ? 'trees.brush' : 'terrain.brush') &&
+			request.context === `${state.workspaceRequestId}:${request.type}:${brush.radius}:${state.iconMode}` &&
+			(state.activeTool === 'terrain' || state.activeTool === 'icons');
 	}
 
 	async function requestBrushSelection(request) {
-		if (brushSelectionPending) {
-			queuedBrushSelection = request;
-			return;
-		}
 		brushSelectionPending = true;
 		try {
-			try {
-				const json = await postJson('/api/editor/session/brush-selection', {
-					sessionId: state.sessionId,
-					command: {
-						type: request.type,
-						x: request.point.x,
-						y: request.point.y,
-						radius: request.radius
-					}
-				});
-				const polygons = Array.isArray(json.polygons) ? json.polygons : [];
-				if (request.version !== brushSelectionVersion) return;
-				state.brushPolygons = polygons;
-				state.brushEdges = Array.isArray(json.edges) ? json.edges : [];
-				renderOverlay();
-			} catch {
-				if (request.version !== brushSelectionVersion) return;
-				state.brushPolygons = [];
-				state.brushEdges = [];
-				renderOverlay();
-			}
+			const json = await postJson('/api/editor/session/brush-selection', {
+				sessionId: request.sessionId,
+				command: { type: request.type, x: request.point.x, y: request.point.y, radius: request.radius }
+			});
+			// New movement does not invalidate a completed exact contour. A tool/radius/workspace
+			// change does; only one query is in flight, so responses cannot overtake one another.
+			if (!isCurrentBrushSelection(request)) return;
+			state.brushPolygons = Array.isArray(json.polygons) ? json.polygons : [];
+			state.brushEdges = Array.isArray(json.edges) ? json.edges : [];
+			clientLog('GESTURE_BATCH_LOGGING', 'brush:selection', {
+				selectionMs: Math.round(performance.now() - request.requestedAt),
+				polygonCount: state.brushPolygons.length
+			});
+			renderOverlay();
+		} catch {
+			// Keep the last valid contour until a newer request succeeds.
 		} finally {
 			brushSelectionPending = false;
-			if (queuedBrushSelection) {
-				const next = queuedBrushSelection;
-				queuedBrushSelection = null;
-				void requestBrushSelection(next);
-			}
+			scheduleBrushSelection();
 		}
 	}
 
@@ -2164,10 +2186,7 @@
 		queuedPathPreview = null;
 		state.drawing = false;
 		state.cursorPoint = null;
-		state.brushPolygons = [];
-		state.brushEdges = [];
-		brushSelectionVersion += 1;
-		queuedBrushSelection = null;
+		invalidateBrushSelection();
 		document
 			.querySelectorAll('[data-tool-button]')
 			.forEach((button) => button.classList.toggle('active', button.dataset.toolButton === tool));
@@ -2239,12 +2258,13 @@
 						sessionId,
 						resolve,
 						coalesce,
-						optimisticCommit
+						optimisticCommit,
+						queuedAt: previous.queuedAt
 					};
 					return;
 				}
 			}
-			state.operationQueue.push({ kind, payload, sessionId, resolve, coalesce, optimisticCommit });
+			state.operationQueue.push({ kind, payload, sessionId, resolve, coalesce, optimisticCommit, queuedAt: performance.now() });
 			void processEditorOperations();
 		});
 	}
@@ -2254,6 +2274,7 @@
         const item = state.operationQueue.shift();
         if (!item) { notifyEditorIdle(); renderHistoryControls(); return; }
         state.editPending = true;
+        const startedAt = performance.now();
         renderHistoryControls();
         let result = null;
         let succeeded = false;
@@ -2264,7 +2285,26 @@
                 result = await wasmRequest('edit', {sessionId:item.sessionId, commandBytes}, [commandBytes]);
             } else result = await wasmRequest('history', {sessionId:item.sessionId, action:item.payload});
             if (!result?.handled) throw new Error('Wasm editor did not handle the operation');
-            await applyWasmFrame(result, item.sessionId);
+            const receivedAt = performance.now();
+            // A no-op has no pixels, topology or history change to apply.
+            if (result.changed) await applyWasmFrame(result, item.sessionId);
+            const appliedAt = performance.now();
+            if (item.sessionId === state.sessionId && clientLoggingEnabled('PATCH_PIPELINE_LOGGING')) {
+                const details = {type:item.payload?.type || item.kind, changed:result.changed,
+                    queueMs:Math.round(startedAt-item.queuedAt), workerRoundTripMs:Math.round(receivedAt-startedAt),
+                    applyMs:Math.round(appliedAt-receivedAt), patchWidth:result.width, patchHeight:result.height,
+                    patchBytes:result.rgba?.byteLength || 0};
+                clientLog('PATCH_PIPELINE_LOGGING', 'operation:timing', details);
+                if (result.rgba && result.width > 0 && result.height > 0) {
+                    const workspaceRequestId = state.workspaceRequestId;
+                    requestAnimationFrame(() => {
+                        if (workspaceRequestId === state.workspaceRequestId && item.sessionId === state.sessionId)
+                            clientLog('PATCH_PIPELINE_LOGGING', 'operation:patch-frame', {
+                                type:details.type, enqueueToPatchFrameMs:Math.round(performance.now()-item.queuedAt)
+                            });
+                    });
+                }
+            }
             if (item.sessionId === state.sessionId && result.changed) {
                 state.dirty = true;
                 setStatus(label('unsaved'));
@@ -3223,6 +3263,7 @@
 		byId('iconPlace').classList.add('active');
 		byId('iconErase').classList.remove('active');
 		byId('treeRadiusField').hidden = state.selectedAsset?.type !== 'trees';
+		if (state.cursorPoint) updateBrushFeedback(state.cursorPoint);
 	};
 	byId('iconErase').onclick = () => {
 		if (state.iconGesture) cancelIconGesture();
@@ -3356,6 +3397,8 @@
 	});
 
 	async function finishPointer() {
+		const releasedAt = performance.now();
+		const workspaceRequestId = state.workspaceRequestId;
 		const terrainFinish =
 			state.activeTool === 'terrain' && state.drawing ? finishTerrainGesture() : null;
 		const iconFinish = state.activeTool === 'icons' && state.drawing ? finishIconGesture() : null;
@@ -3376,7 +3419,15 @@
 		state.panning = false;
 		state.historyGroup = null;
 		canvas.classList.remove('is-panning');
-		if (terrainFinish) await terrainFinish;
+		if (terrainFinish) {
+			const result = await terrainFinish;
+			if (result?.handled && clientLoggingEnabled('GESTURE_BATCH_LOGGING')) requestAnimationFrame(() => {
+				if (workspaceRequestId === state.workspaceRequestId)
+					clientLog('GESTURE_BATCH_LOGGING', 'terrain:release-frame', {
+						releaseToFrameMs: Math.round(performance.now() - releasedAt), changed: result.changed
+					});
+			});
+		}
 		if (iconFinish) await iconFinish;
 	}
 	canvas.addEventListener('pointerup', () => void finishPointer());
@@ -3392,8 +3443,7 @@
 		window.clearTimeout(pathPreviewTimer);
 		pathPreviewVersion += 1;
 		queuedPathPreview = null;
-		brushSelectionVersion += 1;
-		queuedBrushSelection = null;
+		invalidateBrushSelection();
 		renderOverlay();
 	});
 	canvas.addEventListener('contextmenu', (event) => event.preventDefault());
