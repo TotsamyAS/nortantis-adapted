@@ -40,6 +40,7 @@ public final class NortantisWasmEntrypoint
     }
     @JSExport public static void installResource(String path,byte[] bytes) { WasmPlatformFactory.installResource(path,bytes); }
     @JSExport public static void initializeResources() { WasmPlatformFactory.initializeResources(); }
+    @JSExport public static String editorArtPacks() { return org.json.simple.JSONValue.toJSONString(nortantis.util.Assets.listBundledArtPacks()); }
 
     // Promise values must already be JS objects: generics do not marshal Java strings/arrays.
     private static <T extends JSObject> JSPromise<T> callAsync(java.util.concurrent.Callable<T> operation) {
@@ -98,11 +99,11 @@ public final class NortantisWasmEntrypoint
     }
 
     @JSExport public static JSPromise<JSObject> generateProject(int size,boolean blank,int regionCount,String locale,
-            String title,double resolutionScale,OpenProgress progress) {
+            String title,double resolutionScale,String artPack,String vegetationBiomes,String fantasyStyle,String cityArtPack,String cityGroup,OpenProgress progress) {
         return callAsync(() -> {
             if(!EditorProjectFactory.isSupportedEditorGenerationSize(size)) throw new IllegalArgumentException("Unsupported map size");
             initialize();
-            MapSettings settings=SettingsGenerator.generate(null);
+            MapSettings settings=EditorProjectFactory.generateSettings(artPack,vegetationBiomes,fantasyStyle,cityArtPack,cityGroup);
             EditorProjectFactory.applyDefaultProjectOptions(settings,size,blank,regionCount==0 ? null : regionCount,locale);
             EditorProjectFactory.fitResolutionToExactSquareSize(settings,size);
             double canonicalResolution=settings.resolution;
@@ -336,10 +337,10 @@ public final class NortantisWasmEntrypoint
         }
         return pathPreviewJson(line,centersNearBoundaryLine(session.settings,session.mapParts.graph,line,Math.max(radius,spacing*0.65)),session);
     }
-    @JSExport public static JSPromise<JSObject> iconPreview(String type,String group,String name) {
+    @JSExport public static JSPromise<JSObject> iconPreview(String type,String group,String name,String artPack) {
         return callAsync(() -> {
             requireSession();
-            ImageAndMasks icon=ImageCache.getInstance(session.settings.artPack,session.settings.customImagesPath).getIconsByNameForGroup(IconType.valueOf(type),group).get(name);
+            ImageAndMasks icon=findEditorIconPreview(session.settings,artPack,IconType.valueOf(type),group,name);
             if(icon==null) throw new IllegalArgumentException("Missing icon");
             double scale=Math.min(96.0/icon.image.getWidth(),96.0/icon.image.getHeight());
             try(Image scaled=icon.image.scale(org.imgscalr.Scalr.Method.QUALITY,Math.max(1,(int)Math.round(icon.image.getWidth()*scale)),Math.max(1,(int)Math.round(icon.image.getHeight()*scale)))) {

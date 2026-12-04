@@ -60,6 +60,9 @@ public class IconDrawer
 	private double decorationScale;
 	private String customImagesPath;
 	private String artPackForNewMap;
+	private final String vegetationBiomes;
+	private final String editorFantasyStyle;
+	private final String editorCityArtPack;
 	public static final Biome sandDunesBiome = Biome.TEMPERATE_DESERT;
 	private Map<IconType, Color> fillColorsByType;
 	private Map<IconType, HSBColor> iconFilterColorsByType;
@@ -94,6 +97,9 @@ public class IconDrawer
 		this.cityIconTypeForNewMaps = settings.cityIconTypeName;
 		this.customImagesPath = settings.customImagesPath;
 		this.artPackForNewMap = settings.artPack;
+		this.vegetationBiomes = settings.vegetationBiomes;
+		this.editorFantasyStyle = settings.editorFantasyStyle;
+		this.editorCityArtPack = settings.editorCityArtPack;
 		this.resolutionScale = settings.resolution;
 
 		if (!settings.edits.isInitialized())
@@ -1729,7 +1735,25 @@ public class IconDrawer
 	{
 		String artPackForCities;
 		String cityTypeToUse;
-		if (StringUtils.isEmpty(cityIconTypeForNewMaps) || ImageCache.getInstance(artPackForNewMap, customImagesPath).getIconsByNameForGroup(IconType.cities, cityIconTypeForNewMaps).isEmpty())
+		if (editorCityArtPack != null && ArtProfileVegetation.allowsCities(editorFantasyStyle, editorCityArtPack)
+				&& Assets.artPackExists(editorCityArtPack, customImagesPath))
+		{
+			artPackForCities = editorCityArtPack;
+			cityTypeToUse = cityIconTypeForNewMaps;
+		}
+		else if (Assets.isExpandedArtPack(artPackForNewMap))
+		{
+			List<String> settlements = ImageCache.getInstance(artPackForNewMap, customImagesPath).getIconGroupNames(IconType.cities).stream()
+					.filter(group -> !group.startsWith("magic-")).toList();
+			if (settlements.isEmpty())
+			{
+				for (Center c : graph.centers) c.isCity = false;
+				return new ArrayList<>();
+			}
+			artPackForCities = artPackForNewMap;
+			cityTypeToUse = settlements.contains(cityIconTypeForNewMaps) ? cityIconTypeForNewMaps : settlements.get(0);
+		}
+		else if (StringUtils.isEmpty(cityIconTypeForNewMaps) || ImageCache.getInstance(artPackForNewMap, customImagesPath).getIconsByNameForGroup(IconType.cities, cityIconTypeForNewMaps).isEmpty())
 		{
 			artPackForCities = Assets.installedArtPack;
 			List<String> cityIconTypes = ImageCache.getInstance(artPackForCities, customImagesPath).getIconGroupNames(IconType.cities);
@@ -1796,7 +1820,7 @@ public class IconDrawer
 	public void addOrUnmarkMountainsAndHills(List<Set<Center>> mountainAndHillGroups)
 	{
 		String artPackForMountains;
-		if (ImageCache.getInstance(artPackForNewMap, customImagesPath).getIconGroupsAsListsForType(IconType.mountains).isEmpty())
+		if (!Assets.isExpandedArtPack(artPackForNewMap) && ImageCache.getInstance(artPackForNewMap, customImagesPath).getIconGroupsAsListsForType(IconType.mountains).isEmpty())
 		{
 			Logger.println("The selected art pack, '" + artPackForNewMap + "', has no mountains. Mountains from the '" + Assets.installedArtPack + "' art pack will be used instead.");
 			artPackForMountains = Assets.installedArtPack;
@@ -1816,7 +1840,7 @@ public class IconDrawer
 		}
 
 		String artPackForHills;
-		if (ImageCache.getInstance(artPackForNewMap, customImagesPath).getIconGroupsAsListsForType(IconType.hills).isEmpty())
+		if (!Assets.isExpandedArtPack(artPackForNewMap) && ImageCache.getInstance(artPackForNewMap, customImagesPath).getIconGroupsAsListsForType(IconType.hills).isEmpty())
 		{
 			Logger.println("The selected art pack, '" + artPackForNewMap + "', has no hills. Hills from the '" + Assets.installedArtPack + "' art pack will be used instead.");
 			artPackForHills = Assets.installedArtPack;
@@ -1865,6 +1889,12 @@ public class IconDrawer
 				if (fileNameRangeId == null && !mountainImagesById.isEmpty())
 				{
 					fileNameRangeId = new ArrayList<>(mountainImagesById.keySet()).get(rand.nextInt(mountainImagesById.keySet().size()));
+					rangeMap.put(c.mountainRangeId, fileNameRangeId);
+				}
+
+				if (fileNameRangeId == null && Assets.isExpandedArtPack(artPackForNewMap) && !hillImagesById.isEmpty())
+				{
+					fileNameRangeId = new ArrayList<>(hillImagesById.keySet()).get(rand.nextInt(hillImagesById.keySet().size()));
 					rangeMap.put(c.mountainRangeId, fileNameRangeId);
 				}
 
@@ -1944,7 +1974,7 @@ public class IconDrawer
 	public void addSandDunes()
 	{
 		String artPackForDunes;
-		if (ImageCache.getInstance(artPackForNewMap, customImagesPath).getIconGroupsAsListsForType(IconType.sand).isEmpty())
+		if ((ArtProfileVegetation.isFamily(editorFantasyStyle) || !Assets.isExpandedArtPack(artPackForNewMap)) && ImageCache.getInstance(artPackForNewMap, customImagesPath).getIconGroupsAsListsForType(IconType.sand).isEmpty())
 		{
 			Logger.println("The selected art pack, '" + artPackForNewMap + "', has no sand dune images. Sand dunes from the '" + Assets.installedArtPack + "' art pack will be used instead.");
 			artPackForDunes = Assets.installedArtPack;
@@ -2002,7 +2032,7 @@ public class IconDrawer
 	public void addTrees()
 	{
 		String artPackForTrees;
-		if (ImageCache.getInstance(artPackForNewMap, customImagesPath).getIconGroupsAsListsForType(IconType.trees).isEmpty())
+		if (!Assets.isExpandedArtPack(artPackForNewMap) && ImageCache.getInstance(artPackForNewMap, customImagesPath).getIconGroupsAsListsForType(IconType.trees).isEmpty())
 		{
 			Logger.println("The selected art pack, '" + artPackForNewMap + "', has no trees. Trees from the '" + Assets.installedArtPack + "' art pack will be used instead.");
 			artPackForTrees = Assets.installedArtPack;
@@ -2014,9 +2044,48 @@ public class IconDrawer
 
 		Map<Integer, CenterTrees> treesByCenter = new HashMap<>();
 
+		if (ArtProfileVegetation.isFamily(editorFantasyStyle))
+		{
+			// Cache group availability once, not for each polygon.
+			Map<String, Set<String>> available = new java.util.LinkedHashMap<>();
+			for (String pack : ArtProfileVegetation.vegetationPacks(editorFantasyStyle, artPackForTrees))
+				if (Assets.artPackExists(pack, customImagesPath))
+					available.put(pack, new HashSet<>(ImageCache.getInstance(pack, customImagesPath).getIconGroupNames(IconType.trees)));
+			for (Center c : graph.centers)
+			{
+				if (!ArtProfileVegetation.enabled(vegetationBiomes, c.biome) || !canGenerateTreesOnCenter(c)) continue;
+				for (var entry : available.entrySet())
+				{
+					String group = ArtProfileVegetation.groupFor(entry.getKey(), c.biome);
+					if (group != null && entry.getValue().contains(group))
+					{
+						treesByCenter.put(c.index, new CenterTrees(entry.getKey(), group, ArtProfileVegetation.density(group), c.treeSeed));
+						break;
+					}
+				}
+			}
+			convertTreesToFreeIcons(treesByCenter, new LoggerWarningLogger());
+			return;
+		}
+
+		if (Assets.isExpandedArtPack(artPackForTrees))
+		{
+			Set<String> groups = new HashSet<>(ImageCache.getInstance(artPackForTrees, customImagesPath).getIconGroupNames(IconType.trees));
+			for (Center c : graph.centers)
+			{
+				String group = ArtProfileVegetation.groupFor(artPackForTrees, c.biome);
+				if (group != null && groups.contains(group) && ArtProfileVegetation.enabled(vegetationBiomes, c.biome) && canGenerateTreesOnCenter(c))
+				{
+					treesByCenter.put(c.index, new CenterTrees(artPackForTrees, group, ArtProfileVegetation.density(group), c.treeSeed));
+				}
+			}
+			convertTreesToFreeIcons(treesByCenter, new LoggerWarningLogger());
+			return;
+		}
+
 		for (final ForestType forest : forestTypes)
 		{
-			if (forest.biomeFrequency != 1.0)
+			if (forest.biomeFrequency != 1.0 && ArtProfileVegetation.enabled(vegetationBiomes, forest.biome))
 			{
 				String iconGroupId = getGroupIdForForestType(artPackForTrees, forest);
 				List<Set<Center>> groups = findCenterGroups(graph, maxGapBetweenBiomeGroups, center -> center.biome.equals(forest.biome));
@@ -2042,7 +2111,7 @@ public class IconDrawer
 		{
 			for (ForestType forest : forestTypes)
 			{
-				if (forest.biomeFrequency == 1.0)
+				if (forest.biomeFrequency == 1.0 && ArtProfileVegetation.enabled(vegetationBiomes, forest.biome))
 				{
 					String iconGroupId = getGroupIdForForestType(artPackForTrees, forest);
 					if (forest.biome.equals(c.biome))

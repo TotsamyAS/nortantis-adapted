@@ -215,6 +215,11 @@ public class SettingsGenerator
 		settings.cityProbability = 0.25 * maxCityProbability;
 
 		List<String> cityIconTypes = ImageCache.getInstance(settings.artPack, settings.customImagesPath).getIconGroupNames(IconType.cities);
+		if (Assets.isExpandedArtPack(settings.artPack))
+		{
+			cityIconTypes = cityIconTypes.stream().filter(group -> !group.startsWith("magic-")).toList();
+			settings.cityIconTypeName = "";
+		}
 		if (cityIconTypes.size() > 0)
 		{
 			settings.cityIconTypeName = ProbabilityHelper.sampleUniform(rand, new ArrayList<>(cityIconTypes));

@@ -1,14 +1,19 @@
 package nortantis.editor;
 
 import nortantis.BorderPosition;
+import nortantis.ArtProfileVegetation;
 import nortantis.platform.Font;
 import nortantis.swing.MapEdits;
 import nortantis.LandShape;
 import nortantis.MapCreator;
 import nortantis.MapSettings;
+import nortantis.ImageCache;
+import nortantis.IconType;
 import nortantis.NameLanguagePack;
 import nortantis.SettingsGenerator;
 import nortantis.WorldGraph;
+import nortantis.util.Assets;
+import java.util.Random;
 import nortantis.graph.voronoi.Center;
 
 /**
@@ -20,6 +25,39 @@ public final class EditorProjectFactory
 {
 	private EditorProjectFactory()
 	{
+	}
+
+	/** Explicit style selection; old clients retain the original style. */
+	public static MapSettings generateSettings(String requestedArtPack, String vegetationBiomes)
+	{
+		return generateSettings(requestedArtPack, vegetationBiomes, null, null, null);
+	}
+
+	public static MapSettings generateSettings(String requestedArtPack, String vegetationBiomes, String family, String cityPack, String cityGroup)
+	{
+		String artPack = requestedArtPack == null || requestedArtPack.isBlank() ? Assets.installedArtPack : requestedArtPack;
+		if ((!Assets.installedArtPack.equals(artPack) && !Assets.isExpandedArtPack(artPack)) || !Assets.artPackExists(artPack, null))
+		{
+			throw new IllegalArgumentException("Unknown editor art pack: " + artPack);
+		}
+		boolean explicitFamily = family != null && !family.isBlank();
+		if (explicitFamily)
+		{
+			if (!ArtProfileVegetation.allowsRelief(family, artPack) || cityPack == null || !ArtProfileVegetation.allowsCities(family, cityPack)
+					|| !Assets.artPackExists(cityPack, null) || cityGroup == null || cityGroup.startsWith("magic-")
+					|| !ImageCache.getInstance(cityPack, null).getIconGroupNames(IconType.cities).contains(cityGroup))
+				throw new IllegalArgumentException("Invalid editor fantasy style selection");
+		}
+		String validatedBiomes = ArtProfileVegetation.validateSelection(vegetationBiomes);
+		MapSettings settings = SettingsGenerator.generate(new Random(), artPack, null);
+		settings.vegetationBiomes = validatedBiomes;
+		if (explicitFamily)
+		{
+			settings.editorFantasyStyle = family;
+			settings.editorCityArtPack = cityPack;
+			settings.cityIconTypeName = cityGroup;
+		}
+		return settings;
 	}
 
 	public static void applyDefaultProjectOptions(MapSettings settings, int size, boolean blank, Integer requestedRegionCount, String locale)

@@ -238,7 +238,7 @@ public class NortantisRestServer
 				&& java.util.Arrays.stream(path.split("/", -1)).noneMatch(part -> part.equals("..") || part.equals(".")))
 		{
 			resource = path.substring("/editor".length());
-			contentType = "application/octet-stream";
+			contentType = path.endsWith(".png") ? "image/png" : "application/octet-stream";
 		}
 		else
 		{
@@ -566,7 +566,11 @@ public class NortantisRestServer
 				{
 					toolLog(ToolLog.GENERATION, "start", "sessionId", sessionId, "size", size, "blank", Boolean.TRUE.equals(input.get("blank")));
 				}
-				MapSettings settings = SettingsGenerator.generate(null);
+				MapSettings settings = EditorProjectFactory.generateSettings(input.get("artPack") instanceof String ? (String) input.get("artPack") : null,
+						input.get("vegetationBiomes") instanceof String ? (String) input.get("vegetationBiomes") : null,
+						input.get("fantasyStyle") instanceof String ? (String) input.get("fantasyStyle") : null,
+						input.get("cityArtPack") instanceof String ? (String) input.get("cityArtPack") : null,
+						input.get("cityGroup") instanceof String ? (String) input.get("cityGroup") : null);
 				applyDefaultProjectOptions(settings, input);
 				String title = input.get("name") instanceof String ? ((String) input.get("name")).trim() : "";
 				if (!title.isBlank())
@@ -635,7 +639,11 @@ public class NortantisRestServer
 		try
 		{
 			JSONObject input = readJsonBody(exchange);
-			MapSettings settings = SettingsGenerator.generate(null);
+			MapSettings settings = EditorProjectFactory.generateSettings(input.get("artPack") instanceof String ? (String) input.get("artPack") : null,
+						input.get("vegetationBiomes") instanceof String ? (String) input.get("vegetationBiomes") : null,
+						input.get("fantasyStyle") instanceof String ? (String) input.get("fantasyStyle") : null,
+						input.get("cityArtPack") instanceof String ? (String) input.get("cityArtPack") : null,
+						input.get("cityGroup") instanceof String ? (String) input.get("cityGroup") : null);
 			applyDefaultProjectOptions(settings, input);
 			settings.writeToFile(temp.toString());
 			send(exchange, 200, "application/octet-stream", Files.readAllBytes(temp));
@@ -1038,6 +1046,7 @@ public class NortantisRestServer
 			IconType type;
 			String group;
 			String name;
+			String artPack = exchange.getRequestHeaders().getFirst("X-Nortantis-Art-Pack");
 			if (exchange.getRequestURI().getPath().startsWith("/api/editor/"))
 			{
 				JSONObject input = body.length == 0 ? new JSONObject() : (JSONObject) new JSONParser().parse(new String(body, StandardCharsets.UTF_8));
@@ -1051,6 +1060,7 @@ public class NortantisRestServer
 				type = IconType.valueOf((String) input.get("type"));
 				group = (String) input.get("group");
 				name = (String) input.get("name");
+				if (input.get("artPack") instanceof String requestedPack) artPack = requestedPack;
 			}
 			else if (body.length > 0)
 			{
@@ -1067,7 +1077,7 @@ public class NortantisRestServer
 				group = requiredHeader(exchange, "X-Nortantis-Icon-Group");
 				name = requiredHeader(exchange, "X-Nortantis-Icon-Name");
 			}
-			ImageAndMasks icon = ImageCache.getInstance(settings.artPack, settings.customImagesPath).getIconsByNameForGroup(type, group).get(name);
+			ImageAndMasks icon = findEditorIconPreview(settings, artPack, type, group, name);
 			if (icon == null)
 			{
 				send(exchange, 404, "application/json", "{\"ok\":false,\"error\":\"notFound\"}".getBytes(StandardCharsets.UTF_8));

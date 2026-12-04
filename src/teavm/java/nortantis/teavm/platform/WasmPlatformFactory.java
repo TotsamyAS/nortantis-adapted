@@ -44,9 +44,8 @@ public final class WasmPlatformFactory extends PlatformFactory
 
     public static void initializeResources()
     {
-        // The Worker only has installed resources, not APPDATA/user.home. Reuse the existing
-        // packaged-only switch (historically named for tests) before any icon art-pack lookup.
-        Assets.disableAddedArtPacksForUnitTests();
+        // The provider exposes all bundled art packs, including expanded ones. Assets.listArtPacks
+        // excludes the user filesystem for provider-backed runtimes; do not enable the test-only switch.
         Assets.setAssetInputStreamProvider(path -> {
             byte[] bytes = resources.get(normalize(path));
             if(bytes == null) throw new IOException("Browser resource is not installed: " + path);

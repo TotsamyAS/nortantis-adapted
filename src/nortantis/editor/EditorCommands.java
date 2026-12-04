@@ -36,6 +36,7 @@ import nortantis.platform.FontStyle;
 import nortantis.platform.Color;
 import nortantis.swing.MapEdits;
 import nortantis.util.GeometryHelper;
+import nortantis.util.Assets;
 import org.json.simple.JSONArray;
 import org.json.simple.JSONObject;
 import java.util.ArrayList;
@@ -371,6 +372,10 @@ public final class EditorCommands
 			CenterIcon icon = null;
 			if ("icon.center.set".equals(type))
 			{
+				if (command.get("groupId") instanceof String group && group.startsWith("magic-") && isCurrentWater(settings, center))
+				{
+					throw new IllegalArgumentException("Magic locations must be placed on land");
+				}
 				icon = readCenterIcon(settings, command);
 			}
 			settings.edits.centerEdits.put(edit.index, new CenterEdit(edit.index, edit.isWater, edit.isLake, edit.regionId, icon, edit.trees));
@@ -2301,12 +2306,33 @@ public final class EditorCommands
 
 	public static String iconAssetsJson(MapSettings settings)
 	{
-		StringBuilder result = new StringBuilder("{\"ok\":true,\"artPack\":\"").append(escape(settings.artPack)).append("\",\"types\":[");
+		StringBuilder result = new StringBuilder("{\"ok\":true,\"artPack\":\"").append(escape(settings.artPack)).append("\",\"types\":");
+		String currentTypes = iconTypesJson(settings.artPack, settings.customImagesPath);
+		result.append(currentTypes).append(",\"packs\":[");
+		List<String> packs = Assets.listBundledArtPacks();
+		// Preserve access to a pre-existing non-bundled map pack on the JVM.
+		if (!packs.contains(settings.artPack) && Assets.artPackExists(settings.artPack, settings.customImagesPath))
+		{
+			packs.add(settings.artPack);
+		}
+		for (String pack : packs)
+		{
+			if (!pack.equals(packs.get(0))) result.append(",");
+			result.append("{\"artPack\":\"").append(escape(pack)).append("\",\"types\":")
+					.append(pack.equals(settings.artPack) ? currentTypes : iconTypesJson(pack, settings.customImagesPath)).append("}");
+		}
+		return result.append("]}").toString();
+	}
+
+	/** The catalog is independent of the generation style; each entry keeps its source art pack. */
+	private static String iconTypesJson(String artPack, String customImagesPath)
+	{
+		StringBuilder result = new StringBuilder("[");
 		boolean firstType = true;
-		ImageCache cache = ImageCache.getInstance(settings.artPack, settings.customImagesPath);
+		ImageCache cache = ImageCache.getInstance(artPack, customImagesPath);
 		for (IconType type : IconType.values())
 		{
-			if (type != IconType.mountains && type != IconType.sand && type != IconType.trees && type != IconType.cities)
+			if (type != IconType.mountains && type != IconType.hills && type != IconType.sand && type != IconType.trees && type != IconType.cities)
 			{
 				continue;
 			}
@@ -2344,8 +2370,18 @@ public final class EditorCommands
 			}
 			result.append("]}");
 		}
-		result.append("]}");
-		return result.toString();
+		return result.append("]").toString();
+	}
+
+	/** Resolve previews using the chosen asset's pack, not the map's generation pack. */
+	public static ImageAndMasks findEditorIconPreview(MapSettings settings, String requestedArtPack, IconType type, String group, String name)
+	{
+		String pack = requestedArtPack == null || requestedArtPack.isBlank() ? settings.artPack : requestedArtPack;
+		if (!Objects.equals(pack, settings.artPack) && !Assets.listBundledArtPacks().contains(pack)) return null;
+		if (!Assets.artPackExists(pack, settings.customImagesPath)) return null;
+		ImageCache cache = ImageCache.getInstance(pack, settings.customImagesPath);
+		if (group == null || name == null || !cache.hasNamedIcon(type, group, name)) return null;
+		return cache.getIconsByNameForGroup(type, group).get(name);
 	}
 
 	public static String sessionMetadataJson(EditorSession session)

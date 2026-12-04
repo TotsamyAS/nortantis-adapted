@@ -319,6 +319,8 @@
 		for (const id of styledDropdownIds) closeDropdown(id);
 		fillTextTypes();
 		fillGenerationSizes();
+		fillGenerationArtPacks();
+		renderAssetCredits();
 		renderRegionPalette();
 		setRegionColor(state.regionColor);
 		renderHostState();
@@ -726,19 +728,16 @@
 		}
 	}
 
-	function fillGenerationSizes() {
-		const input = byId('generationSize');
-		const menu = byId('generationSizeMenu');
-		const entries = [
-			['1024', label('generationSizeSmall')],
-			['2048', label('generationSizeMedium')]
-		];
+	function fillCompactDropdown(id, entries, onChoose = () => {}) {
+		const input = byId(id);
+		const menu = byId(`${id}Menu`);
 		function choose(value) {
-			input.value = value;
-			byId('generationSizeValue').textContent = entries.find(([key]) => key === value)?.[1] || value;
+			input.value = entries.some(([key]) => key === value) ? value : entries[0][0];
+			byId(`${id}Value`).textContent = entries.find(([key]) => key === input.value)?.[1];
 			menu.querySelectorAll('.text-style-option').forEach((option) => {
-				option.setAttribute('aria-selected', String(option.dataset.value === value));
+				option.setAttribute('aria-selected', String(option.dataset.value === input.value));
 			});
+			onChoose(input.value);
 		}
 		menu.replaceChildren();
 		for (const [value, text] of entries) {
@@ -750,12 +749,212 @@
 			button.textContent = text;
 			button.onclick = () => {
 				choose(value);
-				closeDropdown('generationSize', { restoreFocus: true });
+				closeDropdown(id, { restoreFocus: true });
 			};
-			button.onkeydown = (event) => handleDropdownOptionKeydown('generationSize', button, event);
+			button.onkeydown = (event) => handleDropdownOptionKeydown(id, button, event);
 			menu.append(button);
 		}
 		choose(input.value);
+	}
+
+	function fillGenerationSizes() {
+		fillCompactDropdown('generationSize', [
+			['1024', label('generationSizeSmall')], ['2048', label('generationSizeMedium')]
+		]);
+	}
+
+	const fantasyFamilies = {
+		west: ['nortantis', 'do-sketch', 'do-engraving', 'do-symbols', 'do-fantasy-ink'],
+		east: ['do-japanese', 'do-chinese-ink', 'do-chinese-wash']
+	};
+	const reliefPacks = {"west": ["nortantis", "do-sketch"], "east": ["do-japanese", "do-chinese-ink", "do-chinese-wash"]};
+	const reliefPreviews = {"nortantis": "nortantis/mountains/round", "do-sketch": "do-sketch/mountains/relief", "do-japanese": "do-japanese/mountains/relief", "do-chinese-ink": "do-chinese-ink/mountains/relief", "do-chinese-wash": "do-chinese-wash/mountains/relief"};
+	const cityPreviews = {"nortantis": ["nortantis/cities/flat", "nortantis/cities/middle ages"], "do-sketch": ["do-sketch/cities/settlements"], "do-japanese": ["do-japanese/cities/settlements"], "do-chinese-ink": ["do-chinese-ink/cities/settlements"], "do-chinese-wash": ["do-chinese-wash/cities/settlements"], "do-engraving": ["do-engraving/cities/settlements"]};
+	const biomePreviews = {"west": {"temperate": "nortantis/trees/deciduous", "taiga": "nortantis/trees/pine", "shrubland": "nortantis/trees/pine", "grassland": "do-sketch/trees/acacia", "tropical": "do-sketch/trees/jungle", "desert": "nortantis/trees/cacti", "marsh": "do-sketch/trees/cattails"}, "east": {"temperate": "do-japanese/trees/cherry", "taiga": "do-japanese/trees/pine", "shrubland": "do-sketch/trees/cypress", "grassland": "do-sketch/trees/acacia", "tropical": "do-japanese/trees/bamboo", "desert": "do-symbols/trees/cacti", "marsh": "do-japanese/trees/willow"}};
+	// Paths from the existing asset manifest. No duplicate artwork or WASM requests for these controls.
+	const generationPreviews = {
+		"do-chinese-ink/cities/settlements": "assets/expanded art packs/do-chinese-ink/cities/settlements/zuodong-cartography-building-007 width=28.png",
+		"do-chinese-ink/mountains/relief": "assets/expanded art packs/do-chinese-ink/mountains/relief/zuodong-cartography-mountain-001 width=21.png",
+		"do-chinese-wash/cities/settlements": "assets/expanded art packs/do-chinese-wash/cities/settlements/qianlong-cartography-uniquebuilding-15 width=28.png",
+		"do-chinese-wash/mountains/relief": "assets/expanded art packs/do-chinese-wash/mountains/relief/qianlong-cartography-mountains-25 width=21.png",
+		"do-engraving/cities/settlements": "assets/expanded art packs/do-engraving/cities/settlements/kmalexander-harrewyen-missions-2 width=28.png",
+		"do-japanese/cities/settlements": "assets/expanded art packs/do-japanese/cities/settlements/moronobu-mokuhanga-cartography-building-clusters-1 width=28.png",
+		"do-japanese/mountains/relief": "assets/expanded art packs/do-japanese/mountains/relief/moronobu-mokuhanga-cartography-mountains-13 width=21.png",
+		"do-japanese/trees/bamboo": "assets/expanded art packs/do-japanese/trees/bamboo/moronobu-mokuhanga-cartography-bamboo-2 height=20.png",
+		"do-japanese/trees/cherry": "assets/expanded art packs/do-japanese/trees/cherry/moronobu-mokuhanga-cartography-cherry-trees-1 height=20.png",
+		"do-japanese/trees/pine": "assets/expanded art packs/do-japanese/trees/pine/moronobu-mokuhanga-cartography-pine-trees-37 height=20.png",
+		"do-japanese/trees/willow": "assets/expanded art packs/do-japanese/trees/willow/moronobu-mokuhanga-cartography-willow-trees-1 height=20.png",
+		"do-sketch/cities/settlements": "assets/expanded art packs/do-sketch/cities/settlements/myer-settlement-buildings-1 width=28.png",
+		"do-sketch/mountains/relief": "assets/expanded art packs/do-sketch/mountains/relief/lumbia-large-mountain-001 width=30.png",
+		"do-sketch/trees/acacia": "assets/expanded art packs/do-sketch/trees/acacia/lumbia-acacia-001 height=20.png",
+		"do-sketch/trees/cattails": "assets/expanded art packs/do-sketch/trees/cattails/lumbia-cattail-001 height=20.png",
+		"do-sketch/trees/cypress": "assets/expanded art packs/do-sketch/trees/cypress/lumbia-cyprus-001 height=20.png",
+		"do-sketch/trees/deciduous": "assets/expanded art packs/do-sketch/trees/deciduous/lumbia-maple-001 height=20.png",
+		"do-sketch/trees/pine": "assets/expanded art packs/do-sketch/trees/pine/lumbia-pine-001 height=20.png",
+		"do-sketch/trees/jungle": "assets/expanded art packs/do-sketch/trees/jungle/lumbia-jungle-001 height=20.png",
+		"do-symbols/trees/cacti": "assets/expanded art packs/do-symbols/trees/cacti/cartographypack-cactus height=20.png",
+		"nortantis/cities/flat": "assets/installed art pack/cities/flat/farm width=22.png",
+		"nortantis/cities/middle ages": "assets/installed art pack/cities/middle ages/walled city width=32.png",
+		"nortantis/mountains/round": "assets/installed art pack/mountains/round/round mountain 1.png",
+		"nortantis/trees/cacti": "assets/installed art pack/trees/cacti/cactus 1.png",
+		"nortantis/trees/deciduous": "assets/installed art pack/trees/deciduous/simple deciduous tree 1.png",
+		"nortantis/trees/pine": "assets/installed art pack/trees/pine/simple pine tree 1.png"
+	};
+	const biomeGroups = {
+		temperate: ['TEMPERATE_RAIN_FOREST', 'TEMPERATE_DECIDUOUS_FOREST', 'HIGH_TEMPERATE_DECIDUOUS_FOREST'],
+		taiga: ['TAIGA'], shrubland: ['SHRUBLAND'], grassland: ['GRASSLAND'],
+		tropical: ['TROPICAL_RAIN_FOREST', 'TROPICAL_SEASONAL_FOREST'],
+		desert: ['TEMPERATE_DESERT', 'HIGH_TEMPERATE_DESERT', 'SUBTROPICAL_DESERT'], marsh: ['MARSH']
+	};
+	const vegetationChoices = new Map();
+	const generationChoices = new Map();
+	let generationFamily = 'west';
+	function generationPreview(key) {
+		const image = document.createElement('img');
+		image.alt = '';
+		image.className = 'generation-preview';
+		image.loading = 'lazy';
+		image.src = assetRoot + generationPreviews[key].split('/').map(encodeURIComponent).join('/');
+		return image;
+	}
+	function renderArtChoices(containerId, options, selected, onChoose) {
+		const container = byId(containerId);
+		container.replaceChildren();
+		for (const [value, text, key] of options) {
+			const button = document.createElement('button');
+			button.type = 'button'; button.className = 'generation-choice';
+			button.setAttribute('aria-pressed', String(value === selected));
+			const caption = document.createElement('span'); caption.textContent = text;
+			button.append(generationPreview(key), caption);
+			button.onclick = () => {
+				onChoose(value);
+				// Re-rendered controls must retain keyboard focus.
+				byId(containerId).querySelector('[aria-pressed="true"]')?.focus();
+			};
+			container.append(button);
+		}
+	}
+	function renderVegetationChoices(family, reliefPack) {
+		const container = byId('vegetationBiomeList');
+		container.replaceChildren();
+		const options = Object.keys(biomeGroups);
+		if (!vegetationChoices.has(family)) vegetationChoices.set(family, new Set(options));
+		const checked = vegetationChoices.get(family);
+		for (const key of options) {
+			const row = document.createElement('label');
+			row.className = 'toggle-row generation-biome';
+			const input = document.createElement('input');
+			input.type = 'checkbox'; input.checked = checked.has(key);
+			input.onchange = () => input.checked ? checked.add(key) : checked.delete(key);
+			const text = document.createElement('span'); text.textContent = label(`biome-${key}`);
+			const sketchOverride = family === 'west' && reliefPack === 'do-sketch' ? {
+				temperate: 'do-sketch/trees/deciduous', taiga: 'do-sketch/trees/pine', shrubland: 'do-sketch/trees/cypress'
+			} : {};
+			row.append(generationPreview(sketchOverride[key] || biomePreviews[family][key]), text, input); container.append(row);
+		}
+	}
+	function fillGenerationArtPacks() {
+		const available = wasmRuntime.capabilities?.artPacks;
+		const hasPack = pack => !Array.isArray(available) || available.includes(pack);
+		const families = Object.keys(reliefPacks).filter(family => reliefPacks[family].some(hasPack));
+		if (!families.includes(generationFamily)) generationFamily = families[0] || 'west';
+		const family = generationFamily;
+		const relief = reliefPacks[family].filter(hasPack);
+		const cities = [...reliefPacks[family], ...(family === 'west' ? ['do-engraving'] : [])].filter(hasPack)
+			.flatMap(pack => cityPreviews[pack].map(key => {
+				const group = key.split('/')[2];
+				return [key, pack === 'nortantis' ? label(`city-${group}`) : label(`art-${pack}`), key];
+			}));
+		const choice = generationChoices.get(family) || {};
+		if (!relief.includes(choice.relief)) choice.relief = relief[0];
+		if (!cities.some(([key]) => key === choice.city)) choice.city = cities.find(([key]) => key === 'nortantis/cities/middle ages')?.[0] || cities[0]?.[0];
+		generationChoices.set(family, choice);
+		renderArtChoices('generationFamilyList', families.map(id => [id, label(`fantasy-${id}`), (id === 'west' && hasPack('nortantis') ? 'nortantis/cities/middle ages' : cityPreviews[reliefPacks[id].find(hasPack)][0])]), family,
+			value => { generationFamily = value; fillGenerationArtPacks(); });
+		renderArtChoices('generationReliefList', relief.map(pack => [pack, label(`art-${pack}`), reliefPreviews[pack]]), choice.relief,
+			value => { choice.relief = value; fillGenerationArtPacks(); });
+		renderArtChoices('generationCityList', cities, choice.city,
+			value => { choice.city = value; fillGenerationArtPacks(); });
+		renderVegetationChoices(family, choice.relief);
+	}
+	function selectedVegetationBiomes(family) {
+		const choices = vegetationChoices.get(family);
+		return choices ? [...choices].flatMap(key => biomeGroups[key]).join(',') : '';
+	}
+
+	const assetCredits = [
+		[
+			"zuodong-cartography",
+			"K. M. Alexander",
+			"https://kmalexander.com/2023/01/19/zuodong-a-free-17th-century-brush-set-for-fantasy-maps/",
+			"CC0-1.0",
+			"https://creativecommons.org/publicdomain/zero/1.0/"
+		],
+		[
+			"qianlong-cartography",
+			"K. M. Alexander",
+			"https://kmalexander.com/2026/02/02/qianlong-a-free-18th-century-cartography-brush-set-for-fantasy-maps/",
+			"CC0-1.0",
+			"https://creativecommons.org/publicdomain/zero/1.0/"
+		],
+		[
+			"Harrewyn (KMAlexander)",
+			"K. M. Alexander",
+			"https://cartographyassets.com/assets/5201/harrewyn-km-alexander/",
+			"CC-BY-4.0",
+			"https://creativecommons.org/licenses/by/4.0/"
+		],
+		[
+			"HandDrawnIconPack",
+			"Limofeus",
+			"https://limofeus.itch.io/handdrawniconpack",
+			"CC0-1.0",
+			"https://creativecommons.org/publicdomain/zero/1.0/"
+		],
+		[
+			"moronobu-mokuhanga-cartography",
+			"K. M. Alexander",
+			"https://kmalexander.com/2023/12/13/moronobu-mokuhanga-a-free-17th-century-cartography-brush-set-for-fantasy-maps/",
+			"CC0-1.0",
+			"https://creativecommons.org/publicdomain/zero/1.0/"
+		],
+		[
+			"Lumbia",
+			"K. M. Alexander",
+			"https://kmalexander.com/2018/12/13/lumbia-a-free-sketchy-cartography-brush-set-for-fantasy-maps",
+			"CC0-1.0",
+			"https://creativecommons.org/publicdomain/zero/1.0/"
+		],
+		[
+			"myer-settlement",
+			"K. M. Alexander",
+			"https://kmalexander.com/2025/02/05/myer-a-free-18th-century-settlement-brush-set-for-fantasy-maps/",
+			"CC0-1.0",
+			"https://creativecommons.org/publicdomain/zero/1.0/"
+		],
+		[
+			"cartographypack",
+			"Kenney",
+			"https://opengameart.org/content/cartography-pack",
+			"CC0-1.0",
+			"https://creativecommons.org/publicdomain/zero/1.0/"
+		]
+	];
+	function renderAssetCredits() {
+		const list = byId('assetCreditsList');
+		list.replaceChildren();
+		const original = document.createElement('li');
+		const upstream = document.createElement('a'); upstream.href = byId('upstreamLink').href;
+		upstream.target = '_blank'; upstream.rel = 'noopener noreferrer'; upstream.textContent = 'Nortantis';
+		const originalCredit = document.createElement('span'); originalCredit.textContent = ` — ${label('assetCreditsOriginal')}`;
+		original.append(upstream, originalCredit); list.append(original);
+		for (const [name, author, url, license, licenseUrl] of assetCredits) {
+			const item = document.createElement('li');
+			const link = document.createElement('a'); link.href = url; link.target = '_blank'; link.rel = 'noopener noreferrer'; link.textContent = name;
+			const attribution = document.createElement('span'); attribution.textContent = ` — ${author} · `;
+			const licenseLink = document.createElement('a'); licenseLink.href = licenseUrl; licenseLink.target = '_blank'; licenseLink.rel = 'noopener noreferrer'; licenseLink.textContent = license;
+			item.append(link, attribution, licenseLink); list.append(item);
+		}
 	}
 
 	function fillTextTypes() {
@@ -1097,6 +1296,7 @@
 			wasmRuntime.requests.set(id, {
 				resolve: (result) => {
 					wasmRuntime.capabilities = result?.capabilities || null;
+					fillGenerationArtPacks();
 					wasmLog('runtime:ready', wasmRuntime.capabilities || {});
 					resolve(wasmRuntime.capabilities);
 				},
@@ -1383,7 +1583,7 @@
 		clearOptimisticState();
 		state.selectedText = null;
 		state.selectedAsset = null;
-		state.iconAssets = null;
+		resetIconLibrary();
 		state.pathPreviewPoints = [];
 		state.pathPreviewPolygons = [];
 		state.pathPreviewEdges = [];
@@ -1941,8 +2141,7 @@
 		state.hasFit = false;
 		state.dirty = false;
 		state.selectedText = null;
-		state.iconAssets = null;
-		state.selectedAsset = null;
+		resetIconLibrary();
 		resetTopology();
 		clearOptimisticState();
 		state.historyGroup = null;
@@ -2664,12 +2863,14 @@
 		}
 	}
 
-	function beginInlineText(point) {
+	function beginInlineText(point, textType = null) {
 		const client = projectToClient(point);
 		inlineText.hidden = false;
 		inlineText.value = '';
 		inlineText.dataset.x = String(point.x);
 		inlineText.dataset.y = String(point.y);
+		if (textType) inlineText.dataset.textType = textType;
+		else delete inlineText.dataset.textType;
 		inlineText.style.left = `${Math.min(window.innerWidth - 240, Math.max(12, client.x))}px`;
 		inlineText.style.top = `${Math.min(window.innerHeight - 52, Math.max(12, client.y))}px`;
 		inlineText.placeholder = label('textPlaceholder');
@@ -2681,6 +2882,7 @@
 		inlineText.value = '';
 		delete inlineText.dataset.x;
 		delete inlineText.dataset.y;
+		delete inlineText.dataset.textType;
 	}
 
 	async function commitInlineText() {
@@ -2688,6 +2890,8 @@
 		const value = inlineText.value.trim();
 		const x = Number(inlineText.dataset.x);
 		const y = Number(inlineText.dataset.y);
+		const textType = inlineText.dataset.textType || byId('textType').value || 'Other_mountains';
+		delete inlineText.dataset.textType;
 		inlineText.hidden = true;
 		if (!value) return;
 		const json = await sendEdit({
@@ -2695,7 +2899,7 @@
 			x,
 			y,
 			text: value,
-			textType: byId('textType').value || 'Other_mountains'
+			textType
 		});
 		if (json?.text) state.selectedText = json.text;
 	}
@@ -2725,67 +2929,135 @@
 		renderOverlay();
 	}
 
+	let iconPreviewObserver = null;
+	let iconLibraryVersion = 0;
+	function resetIconLibrary() {
+		iconLibraryVersion++;
+		iconPreviewObserver?.disconnect();
+		state.iconAssets = null;
+		state.selectedAsset = null;
+		state.iconsLoading = false;
+		byId('iconLibrary').replaceChildren();
+	}
+
 	async function loadIconAssets() {
 		if (!state.sessionId || state.iconAssets || state.iconsLoading) return;
+		const version = iconLibraryVersion;
 		state.iconsLoading = true;
 		byId('iconLibrary').textContent = label('opening');
 		try {
-			state.iconAssets = await postJson('/api/editor/assets/icons', { sessionId: state.sessionId });
+			const assets = await postJson('/api/editor/assets/icons', { sessionId: state.sessionId });
+			if (version !== iconLibraryVersion) return;
+			state.iconAssets = assets;
 			renderIconLibrary();
 		} catch {
-			byId('iconLibrary').textContent = label('genericError');
+			if (version === iconLibraryVersion) byId('iconLibrary').textContent = label('genericError');
 		} finally {
-			state.iconsLoading = false;
+			if (version === iconLibraryVersion) state.iconsLoading = false;
 		}
 	}
 
 	function renderIconLibrary() {
 		const library = byId('iconLibrary');
 		library.replaceChildren();
-		const allowed = ['mountains', 'sand', 'trees', 'cities'];
-		allowed.forEach((type) => {
-			const data = state.iconAssets?.types?.find((entry) => entry.type === type);
-			if (!data) return;
-			const section = document.createElement('details');
-			section.className = 'icon-category';
-			section.open = true;
-			const heading = document.createElement('summary');
-			heading.textContent = label(type);
-			const grid = document.createElement('div');
-			grid.className = 'icon-grid';
-			const assets =
-				type === 'trees'
-					? data.groups.flatMap((group) =>
-							group.icons.slice(0, 1).map((name) => ({ type, group: group.id, name }))
-						)
-					: data.groups.flatMap((group) =>
-							group.icons.map((name) => ({ type, group: group.id, name }))
-						);
-			assets.forEach((asset) => {
-				const button = document.createElement('button');
-				button.type = 'button';
-				button.className = 'icon-tile';
-				button.setAttribute('aria-label', `${label(type)}: ${asset.name}`);
-				const image = document.createElement('img');
-				image.alt = '';
-				image.loading = 'lazy';
-				image.dataset.asset = JSON.stringify(asset);
-				button.append(image);
-				button.onclick = () => {
-					state.selectedAsset = { ...asset, artPack: state.iconAssets.artPack };
-					library
-						.querySelectorAll('.icon-tile')
-						.forEach((tile) => tile.classList.toggle('active', tile === button));
-					byId('treeDensityField').hidden = type !== 'trees';
-					byId('treeRadiusField').hidden = state.iconMode !== 'erase' && type !== 'trees';
-					if (state.cursorPoint) updateBrushFeedback(state.cursorPoint);
-				};
-				grid.append(button);
-				void loadIconPreview(image, asset);
-			});
-			section.append(heading, grid);
-			library.append(section);
-		});
+		iconPreviewObserver?.disconnect();
+		iconPreviewObserver = typeof IntersectionObserver === 'function' ? new IntersectionObserver(entries => {
+			for (const entry of entries) {
+				if (!entry.isIntersecting) continue;
+				iconPreviewObserver?.unobserve(entry.target);
+				void loadIconPreview(entry.target, JSON.parse(entry.target.dataset.asset));
+			}
+		}, { root: document.querySelector('.tool-panel-scroll'), rootMargin: '100px' }) : null;
+		const allowed = ['mountains', 'hills', 'sand', 'trees', 'cities', 'magicLocations'];
+		const catalog = state.iconAssets;
+		// Legacy response still works; new runtimes return all bundled packs.
+		const packs = catalog.packs || [{ artPack: catalog.artPack, types: catalog.types }];
+		const categoryGroups = (pack, type) => {
+			const actualType = type === 'magicLocations' ? 'cities' : type;
+			const data = pack.types?.find(entry => entry.type === actualType);
+			return (data?.groups || []).filter(group => group.icons.length && (actualType !== 'cities' || group.id.startsWith('magic-') === (type === 'magicLocations')));
+		};
+		// East borrows only missing roles/groups, without duplicating files or changing asset IDs.
+		const easternFallbacks = {
+			sand: { nortantis: ['dunes'] },
+			trees: { 'do-sketch': ['acacia', 'cypress', 'cattails', 'dead'], 'do-symbols': ['cacti', 'palms'], 'do-fantasy-ink': ['mushrooms'] },
+			magicLocations: { 'do-fantasy-ink': ['magic-crystals', 'magic-stone-circle', 'magic-cemetery'], 'do-symbols': ['magic-ruins', 'magic-volcano', 'magic-pyramid'] }
+		};
+		const activeFamily = fantasyFamilies.east.includes(catalog.artPack) ? 'east' : 'west';
+		for (const family of Object.keys(fantasyFamilies)) {
+			const style = document.createElement('details');
+			style.className = 'icon-style';
+			style.open = family === activeFamily;
+			const styleHeading = document.createElement('summary');
+			styleHeading.textContent = label(`fantasy-${family}`);
+			style.append(styleHeading);
+			const primary = packs.filter(pack => fantasyFamilies[family].includes(pack.artPack) || (family === 'west' && !fantasyFamilies.east.includes(pack.artPack)));
+			for (const type of allowed) {
+				const isMagic = type === 'magicLocations';
+				const actualType = isMagic ? 'cities' : type;
+				const entries = primary.map(pack => ({ pack, groups: categoryGroups(pack, type) })).filter(entry => entry.groups.length);
+				if (family === 'east') {
+					const existing = new Set(entries.flatMap(entry => entry.groups.map(group => group.id)));
+					for (const pack of packs) {
+						const permitted = easternFallbacks[type]?.[pack.artPack] || [];
+						const groups = categoryGroups(pack, type).filter(group => permitted.includes(group.id) && !existing.has(group.id));
+						if (groups.length) entries.push({ pack, groups });
+						groups.forEach(group => existing.add(group.id));
+					}
+				}
+				if (!entries.length) continue;
+				const section = document.createElement('details');
+				section.className = 'icon-category';
+				section.open = family === activeFamily && type === 'trees';
+				const heading = document.createElement('summary');
+				heading.textContent = label(type);
+				section.append(heading);
+				const previews = [];
+				for (const {pack, groups} of entries) {
+					const groupHeading = document.createElement('div');
+					groupHeading.className = 'icon-source-heading';
+					groupHeading.textContent = label(`art-${pack.artPack}`) || pack.artPack;
+					section.append(groupHeading);
+					const grid = document.createElement('div');
+					grid.className = 'icon-grid';
+					const assets = groups.flatMap(group => (type === 'trees' ? group.icons.slice(0, 1) : group.icons)
+						.map(name => ({ artPack: pack.artPack, type: actualType, group: group.id, name, magic: isMagic })));
+					for (const asset of assets) {
+						const button = document.createElement('button');
+						button.type = 'button';
+						button.className = 'icon-tile';
+						const assetName = (isMagic ? label(asset.group) : (type === 'trees' ? label(`tree-${asset.group}`) || asset.group : asset.name)) || asset.name;
+						button.setAttribute('aria-label', `${styleHeading.textContent}: ${label(type)}: ${assetName}`);
+						button.dataset.tooltip = assetName;
+						const image = document.createElement('img');
+						image.alt = '';
+						image.loading = 'lazy';
+						image.dataset.asset = JSON.stringify(asset);
+						button.append(image);
+						button.onclick = () => {
+							state.selectedAsset = { ...asset };
+							library.querySelectorAll('.icon-tile').forEach(tile => tile.classList.toggle('active', tile === button));
+							byId('treeDensityField').hidden = type !== 'trees';
+							byId('treeRadiusField').hidden = state.iconMode !== 'erase' && type !== 'trees';
+							if (state.cursorPoint) updateBrushFeedback(state.cursorPoint);
+						};
+						grid.append(button);
+						if (iconPreviewObserver) iconPreviewObserver.observe(image);
+						else previews.push([image, asset]);
+					}
+					section.append(grid);
+				}
+				style.append(section);
+				if (previews.length) {
+					const loadOpenPreviews = () => {
+						if (style.open && section.open) previews.splice(0).forEach(([image, asset]) => void loadIconPreview(image, asset));
+					};
+					style.addEventListener('toggle', loadOpenPreviews);
+					section.addEventListener('toggle', loadOpenPreviews);
+				}
+			}
+			if (style.children.length > 1) library.append(style);
+		}
 		if (!library.children.length) library.textContent = label('emptyIcons');
 	}
 
@@ -2802,7 +3074,7 @@
         } catch { /* Placement data remains usable if a preview cannot be decoded. */ }
     }
 
-	function iconAt(point) {
+	async function iconAt(point) {
 		if (state.iconMode === 'erase')
 			return sendEdit(
 				{ type: 'relief.erase', x: point.x, y: point.y, radius: state.treeRadius / 2 },
@@ -2824,7 +3096,8 @@
 				true
 			);
 		}
-		return sendEdit(
+		const workspace = state.workspaceRequestId;
+		const result = await sendEdit(
 			{
 				type: 'icon.center.set',
 				x: point.x,
@@ -2834,8 +3107,14 @@
 				groupId: asset.group,
 				iconName: asset.name
 			},
-			true
+			false
 		);
+		if (asset.magic && result?.handled && result.changed && workspace === state.workspaceRequestId && state.activeTool === 'icons' && state.selectedAsset === asset && inlineText.hidden) {
+			// Use the normal city label style and text editor. Enter confirms, Esc skips.
+			beginInlineText({ x: point.x, y: Math.max(0, point.y - 20) }, 'City');
+			inlineText.placeholder = label('magicNamePlaceholder');
+		}
+		return result;
 	}
 
 	const PHASE_PROGRESS = {
@@ -2885,6 +3164,12 @@
 		if (!blank && !regionCountInput.reportValidity()) return;
 		const workspaceRequestId = ++state.workspaceRequestId;
 		const regionCount = blank ? null : Number(regionCountInput.value);
+		const choice = generationChoices.get(generationFamily);
+		if (!choice?.relief || !choice?.city) return;
+		const artPack = choice.relief;
+		const [cityArtPack, , cityGroup] = choice.city.split('/');
+		const fantasyStyle = generationFamily;
+		const vegetationBiomes = selectedVegetationBiomes(fantasyStyle);
 		const previousWorkspaceReady = wasmSessionReady();
 		let workspaceReplaced = false;
 		showLoading(label('generating'), label('phaseStarting'), 1);
@@ -2900,6 +3185,7 @@
 					size,
 					blank,
 					regionCount,
+					artPack, vegetationBiomes, fantasyStyle, cityArtPack, cityGroup,
 					locale: state.locale || FALLBACK_LOCALE,
 					resolutionScale: browserResolutionScale
 				}, [], (phase) => {
@@ -2908,6 +3194,7 @@
 				if (workspaceRequestId !== state.workspaceRequestId) return;
 				if (!result?.handled) throw new Error('Wasm generation unavailable');
 				workspaceReplaced = true;
+				resetIconLibrary();
 				state.historyGroup = null;
 				clearOperationQueue();
 				resetTopology();
@@ -2933,6 +3220,7 @@
 					size,
 					blank,
 					regionCount,
+					artPack, vegetationBiomes, fantasyStyle, cityArtPack, cityGroup,
 					locale: state.locale || FALLBACK_LOCALE
 				})
 			});
@@ -2950,6 +3238,7 @@
 				if (event === 'result') {
 					const result = JSON.parse(data);
 					workspaceReplaced = true;
+					resetIconLibrary();
 					emptyWorkspace.hidden = true;
 					browserProjectBase64 = result.projectBase64 || null;
 					state.projectResolution = Number(result.projectResolution) || null;
@@ -3514,7 +3803,7 @@
 				editingText ||
 				event.target instanceof HTMLSelectElement ||
 				(event.target instanceof Element &&
-					event.target.closest('.text-style-trigger, .text-style-menu'))
+					event.target.closest('.text-style-trigger, .text-style-menu, .generation-choice, .generation-biome, .icon-style summary, .asset-credits summary, .asset-credits a'))
 			) return;
 			if (event.code === 'Space') {
 				state.space = true;

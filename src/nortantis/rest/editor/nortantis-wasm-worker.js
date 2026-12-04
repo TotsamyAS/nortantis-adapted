@@ -51,7 +51,8 @@ async function resources(java) {
             }
         }));
         java.initializeResources();
-        log('assets:ready', {count: paths.length});
+        capabilities.artPacks = JSON.parse(java.editorArtPacks());
+        log('assets:ready', {count: paths.length, artPacks: capabilities.artPacks});
     })().catch(error => { resourcesPromise = null; throw error; });
     return resourcesPromise;
 }
@@ -79,8 +80,8 @@ async function handle(op, payload, reportProgress) {
     }
     if (op === 'generateProject') {
         await resources(java);
-        const {size, blank, regionCount, locale, title, resolutionScale} = payload;
-        const result = await java.generateProject(size, blank, regionCount || 0, locale, title, resolutionScale, reportProgress);
+        const {size, blank, regionCount, locale, title, resolutionScale, artPack, vegetationBiomes, fantasyStyle, cityArtPack, cityGroup} = payload;
+        const result = await java.generateProject(size, blank, regionCount || 0, locale, title, resolutionScale, artPack || "nortantis", vegetationBiomes ?? "all", fantasyStyle ?? "", cityArtPack ?? "", cityGroup ?? "", reportProgress);
         sessionId = payload.sessionId;
         return result;
     }
@@ -95,7 +96,7 @@ async function handle(op, payload, reportProgress) {
     if (op === 'edit') return await java.edit(new Uint8Array(payload.commandBytes));
     if (op === 'history') return await java.history(payload.action);
     if (op === 'query') return await java.query(payload.operation, new Uint8Array(payload.commandBytes || new ArrayBuffer(0)));
-    if (op === 'iconPreview') return await java.iconPreview(payload.type, payload.group, payload.name);
+    if (op === 'iconPreview') return await java.iconPreview(payload.type, payload.group, payload.name, payload.artPack || '');
     throw new Error(`Unknown Wasm worker operation: ${op}`);
 }
 self.onmessage = event => {

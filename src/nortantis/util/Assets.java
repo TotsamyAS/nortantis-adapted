@@ -38,6 +38,7 @@ public class Assets
 		// The manifest is platform-owned too. Rebuild caches when a browser/Android provider is installed
 		// instead of keeping the classpath-only result produced during static initialization.
 		cachedEntries = null;
+		packagedExpandedArtPackIds = null;
 		artPackPathCache = new ConcurrentHashMap<>();
 		initializeEntryCache();
 	}
@@ -45,10 +46,23 @@ public class Assets
 	private static final String assetsPath = "assets";
 	public static final String customArtPack = "custom";
 	private static final String artPacksFolder = "art packs";
+	private static final String expandedArtPacksFolder = "expanded art packs";
+	public static final List<String> expandedArtPackIds = List.of("do-sketch", "do-engraving", "do-japanese", "do-chinese-ink", "do-chinese-wash", "do-symbols", "do-fantasy-ink");
+
+	public static boolean isExpandedArtPack(String artPack)
+	{
+		return artPack != null && expandedArtPackIds.contains(artPack);
+	}
+
+	public static Path getExpandedArtPacksPath()
+	{
+		return Paths.get(getAssetsPath(), expandedArtPacksFolder);
+	}
 	public static final String installedArtPack = "nortantis";
 	public static final List<String> reservedArtPacks = Collections.unmodifiableList(Arrays.asList(installedArtPack, customArtPack, "all"));
 	private static boolean disableAddedArtPacksForUnitTests;
 	private static List<CachedEntry> cachedEntries;
+	private static volatile List<String> packagedExpandedArtPackIds;
 	/**
 	 * Must be lower case
 	 */
@@ -71,13 +85,31 @@ public class Assets
 		return Paths.get(getAssetsPath(), "installed art pack").toString();
 	}
 
-	public static List<String> listArtPacks(boolean includeCustomArtPack)
+	/** Built-in editor styles, in display order. Cache manifest discovery, not filesystem changes. */
+	public static List<String> listBundledArtPacks()
 	{
 		List<String> result = new ArrayList<>();
 		result.add(installedArtPack);
+		if (disableAddedArtPacksForUnitTests) return result;
+		String root = getExpandedArtPacksPath().toString();
+		boolean packaged = isPackagedAsset(root);
+		List<String> expanded = packaged ? packagedExpandedArtPackIds : null;
+		if (expanded == null)
+		{
+			List<String> folders = listNonEmptySubFolders(root);
+			expanded = expandedArtPackIds.stream().filter(folders::contains).toList();
+			if (packaged) packagedExpandedArtPackIds = expanded;
+		}
+		result.addAll(expanded);
+		return result;
+	}
 
-		// Add added art packs from the art packs folder.
-		if (!disableAddedArtPacksForUnitTests)
+	public static List<String> listArtPacks(boolean includeCustomArtPack)
+	{
+		List<String> result = listBundledArtPacks();
+
+		// Provider-backed runtimes can enumerate bundled packs, but have no local user art-packs folder.
+		if (!disableAddedArtPacksForUnitTests && assetInputStreamProvider == null)
 		{
 			result.addAll(ArtPacksFromArtPacksFolderCache.getArtPacksFromArtPackFolder());
 		}
@@ -120,7 +152,7 @@ public class Assets
 	{
 		List<String> result = new ArrayList<>();
 		// Add installed art packs.
-		result.addAll(Assets.listNonEmptySubFolders(getArtPacksFolder().toString()).stream().filter(name -> !reservedArtPacks.contains(name.toLowerCase())).toList());
+		result.addAll(Assets.listNonEmptySubFolders(getArtPacksFolder().toString()).stream().filter(name -> !reservedArtPacks.contains(name.toLowerCase()) && !isExpandedArtPack(name)).toList());
 
 		result.sort(String::compareTo);
 		return result;
@@ -195,6 +227,10 @@ public class Assets
 			return Paths.get(getInstalledArtPackPath());
 		}
 
+		if (isExpandedArtPack(artPack))
+		{
+			return getExpandedArtPacksPath().resolve(artPack);
+		}
 		return Paths.get(getArtPacksFolder().toString(), artPack);
 	}
 
@@ -311,9 +347,13 @@ public class Assets
 		List<String> result = new ArrayList<>();
 		for (CachedEntry entry : cachedEntries)
 		{
-			if (entry.isDirectory && entry.name.startsWith(assetPathInEntryFormat) && !addTrailingSlash(entry.name).equals(assetPathInEntryFormat))
+			if (entry.isDirectory && entry.name.startsWith(assetPathInEntryFormat))
 			{
-				result.add(FilenameUtils.getName(removeTrailingSlash(entry.name)));
+				String child = removeTrailingSlash(entry.name.substring(assetPathInEntryFormat.length()));
+				if (!child.isEmpty() && !child.contains("/"))
+				{
+					result.add(child);
+				}
 			}
 		}
 

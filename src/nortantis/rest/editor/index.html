@@ -407,6 +407,23 @@
 								<input id="generationSize" type="hidden" value="2048" />
 							</div>
 						</div>
+						<div class="field">
+							<span id="generationFamilyLabel" data-label="artProfile"></span>
+							<div id="generationFamilyList" class="generation-choices" role="group" aria-labelledby="generationFamilyLabel"></div>
+						</div>
+						<div class="field">
+							<span id="generationReliefLabel" data-label="generationRelief"></span>
+							<div id="generationReliefList" class="generation-choices" role="group" aria-labelledby="generationReliefLabel"></div>
+						</div>
+						<div class="field">
+							<span id="generationCityLabel" data-label="generationCities"></span>
+							<div id="generationCityList" class="generation-choices" role="group" aria-labelledby="generationCityLabel"></div>
+						</div>
+						<div class="field" id="vegetationBiomeField">
+							<span data-label="vegetationBiomes"></span>
+							<div id="vegetationBiomeList"></div>
+							<p class="muted" data-label="vegetationBiomeHint"></p>
+						</div>
 						<label class="field">
 							<span data-label="regionCount"></span>
 							<input
@@ -699,6 +716,11 @@
 								data-label="fork"
 							></a>
 						</div>
+						<details class="asset-credits">
+							<summary data-label="assetCredits"></summary>
+							<p class="muted" data-label="assetCreditsModified"></p>
+							<ul id="assetCreditsList"></ul>
+						</details>
 					</section>
 				</div>
 			</aside>
