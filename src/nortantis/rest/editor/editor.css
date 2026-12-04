@@ -1480,6 +1480,25 @@ input[type='range']::-moz-range-thumb {
 	color: var(--text);
 	cursor: pointer;
 }
+.generation-settings-content > .toggle-row {
+	min-width: 0;
+	padding: 6px 10px;
+	border: 1px solid var(--line);
+	border-radius: 6px;
+	background: var(--field);
+	font-size: 14px;
+	font-weight: normal;
+	line-height: 1.35;
+}
+.generation-settings-content > .toggle-row span {
+	flex: 1;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+.generation-settings-content > .toggle-row:focus-within {
+	outline: 2px solid var(--gold);
+	outline-offset: 2px;
+}
 .toggle-row input[type='checkbox'] {
 	flex: 0 0 14px;
 	width: 14px;

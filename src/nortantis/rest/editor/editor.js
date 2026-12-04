@@ -757,11 +757,26 @@
 		choose(input.value);
 	}
 
+	let largeMapGenerationCounts = null;
 	function fillGenerationSizes() {
 		fillCompactDropdown('generationSize', [
 			['256', label('generationSizeTiny')], ['512', label('generationSizeSmall')],
 			['1024', label('generationSizeMedium')], ['2048', label('generationSizeLarge')]
-		]);
+		], value => {
+			const tiny = value === '256';
+			const regions = byId('regionCount');
+			const magic = byId('generationMagicCount');
+			if (tiny && !largeMapGenerationCounts) largeMapGenerationCounts = [regions.value, magic.value];
+			regions.max = tiny ? '2' : '20';
+			magic.max = tiny ? '2' : '20';
+			if (!tiny && largeMapGenerationCounts) {
+				[regions.value, magic.value] = largeMapGenerationCounts;
+				largeMapGenerationCounts = null;
+			}
+			if (Number(regions.value) > Number(regions.max)) regions.value = regions.max;
+			if (Number(magic.value) > Number(magic.max)) magic.value = magic.max;
+			byId('generationMagicCountValue').value = magic.value;
+		});
 	}
 
 	const fantasyFamilies = {
@@ -1327,7 +1342,8 @@
 	}
 
 	function wasmLog(event, details = {}) {
-		console.debug(`${WASM_LOG_PREFIX} ${event}`, details);
+		if (event.endsWith(':error') || event.endsWith(':unavailable')) console.error(`${WASM_LOG_PREFIX} ${event}`, details);
+		else if (clientLoggingEnabled('WASM_LOGGING')) console.debug(`${WASM_LOG_PREFIX} ${event}`, details);
 	}
 
 	function base64ToBytes(base64) {
@@ -1384,7 +1400,7 @@
 				},
 				reject
 			});
-			worker.postMessage({ id, op: 'init' });
+			worker.postMessage({ id, op: 'init', payload: { logging: browserLogging } });
 		}).catch((error) => {
 			wasmRuntime.synced = false;
 			wasmLog('runtime:unavailable', { error: String(error) });
@@ -2595,7 +2611,7 @@
             succeeded = true;
             settleOptimisticCommit(item.optimisticCommit, true);
         } catch (error) {
-            clientLog('PATCH_PIPELINE_LOGGING', 'operation:error', {type:item.payload?.type || item.kind, error:String(error)});
+            console.error('[nortantis-client] operation:error', {type:item.payload?.type || item.kind, error:String(error)});
             if (item.sessionId === state.sessionId) setStatus(label('genericError'));
         } finally {
             if (!succeeded && item.optimisticCommit) settleOptimisticCommit(item.optimisticCommit, false);

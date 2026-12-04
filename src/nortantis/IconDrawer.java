@@ -2247,6 +2247,8 @@ public class IconDrawer
 	{
 		if (editorForestDensityPercent != null && editorForestDensityPercent == 0) return;
 		double densityMultiplier = editorForestDensityPercent == null ? 1.0 : editorForestDensityPercent / 100.0;
+		// Tiny editor maps use a sparse automatic baseline; manual tree strokes are unaffected.
+		if (editorForestDensityPercent != null && graph.centers.size() <= 128) densityMultiplier *= 0.5;
 		String artPackForTrees;
 		if (!Assets.isExpandedArtPack(artPackForNewMap) && ImageCache.getInstance(artPackForNewMap, customImagesPath).getIconGroupsAsListsForType(IconType.trees).isEmpty())
 		{

@@ -105,7 +105,7 @@ public class NortantisRestServer
 	private static final String PATCH_PIPELINE_LOG_PREFIX = "[nortantis-patch-pipeline]";
 	private static final ConcurrentHashMap<String, Boolean> SERVICE_LOGGING = new ConcurrentHashMap<>();
 	private static final ConcurrentHashMap<String, EditorSession> EDITOR_SESSIONS = new ConcurrentHashMap<>();
-	private static final double DEFAULT_BROWSER_RESOLUTION_PERCENT = 80.0;
+	private static final double DEFAULT_BROWSER_RESOLUTION_PERCENT = 82.0;
 	private static final String EDITOR_ASSET_BASE = editorAssetBase();
 	private static double browserResolutionPercent = DEFAULT_BROWSER_RESOLUTION_PERCENT;
 
@@ -115,6 +115,7 @@ public class NortantisRestServer
 		PlatformFactory.setInstance(new AwtFactory());
 		Translation.initialize();
 		loadServiceConfig();
+		nortantis.util.Logger.setInfoLoggingEnabled(isServiceLoggingEnabled("ENGINE_LOGGING"));
         setDiagnostics(new Diagnostics() {
             public boolean enabled(String category) { return isServiceLoggingEnabled(category + "_LOGGING"); }
             public void log(String category,String event,Object... values) {
@@ -311,7 +312,7 @@ public class NortantisRestServer
 				MapSettings settings = MapSettings.fromJson(new String(projectBytes, StandardCharsets.UTF_8));
 				ensureEdits(settings);
 				double projectResolution = settings.resolution;
-				settings.resolution = browserResolution(projectResolution);
+				settings.resolution = browserResolution(settings, projectResolution);
 				String browserProjectBase64 = Base64.getEncoder().encodeToString(settings.toJsonString().getBytes(StandardCharsets.UTF_8));
 				emitter.send("result", "{\"projectBase64\":\"" + browserProjectBase64 + "\",\"projectResolution\":" + projectResolution
 						+ ",\"browserResolution\":" + settings.resolution + ",\"metadata\":{\"logging\":" + clientLoggingJson() + "}}");
@@ -596,7 +597,7 @@ public class NortantisRestServer
 				EditorSession session = EDITOR_SESSIONS.get(sessionId);
 				double projectResolution = settings.resolution;
 				MapSettings browserSettings = settings.deepCopy();
-				browserSettings.resolution = browserResolution(projectResolution);
+				browserSettings.resolution = browserResolution(browserSettings, projectResolution);
 				String browserProjectBase64 = Base64.getEncoder().encodeToString(browserSettings.toJsonString().getBytes(StandardCharsets.UTF_8));
 				emitter.send("result", "{\"previewBase64\":\"" + imageToBase64(result, ".png") + "\",\"projectBase64\":\"" + browserProjectBase64 + "\",\"projectResolution\":"
 						+ projectResolution + ",\"browserResolution\":" + browserSettings.resolution + ",\"metadata\":" + sessionMetadataJson(session) + "}");
@@ -970,7 +971,7 @@ public class NortantisRestServer
 				encodeFinishedAt = System.nanoTime();
 				session.commitHistory(historyBefore, historyCommand);
 			}
-			writeToolLog("[nortantis-teavm-render]", "terrain-delta",
+			if (isToolLoggingEnabled(ToolLog.PATCH_PIPELINE)) writeToolLog("[nortantis-teavm-render]", "terrain-delta",
 					"sessionId", sessionId,
 					"deltaCount", delta.size(),
 					"changedCount", changedCount,
@@ -1449,7 +1450,9 @@ public class NortantisRestServer
 		return "{\"TOPOLOGY_LOGGING\":" + isServiceLoggingEnabled("TOPOLOGY_LOGGING")
 				+ ",\"OPTIMISTIC_RENDER_LOGGING\":" + isServiceLoggingEnabled("OPTIMISTIC_RENDER_LOGGING")
 				+ ",\"GESTURE_BATCH_LOGGING\":" + isServiceLoggingEnabled("GESTURE_BATCH_LOGGING")
-				+ ",\"PATCH_PIPELINE_LOGGING\":" + isServiceLoggingEnabled("PATCH_PIPELINE_LOGGING") + "}";
+				+ ",\"PATCH_PIPELINE_LOGGING\":" + isServiceLoggingEnabled("PATCH_PIPELINE_LOGGING")
+                + ",\"WASM_LOGGING\":" + isServiceLoggingEnabled("WASM_LOGGING")
+                + ",\"ENGINE_LOGGING\":" + isServiceLoggingEnabled("ENGINE_LOGGING") + "}";
 	}
 
 	private static void storeEditorSession(String sessionId, MapSettings settings, MapParts mapParts, Image map, Dimension maxDimensions)
@@ -1918,10 +1921,10 @@ public class NortantisRestServer
 		}
 	}
 
-	private static double browserResolution(double projectResolution)
+	private static double browserResolution(MapSettings settings, double projectResolution)
 	{
 		double resolution = projectResolution == 0.0 ? 1.0 : projectResolution;
-		return resolution * (browserResolutionPercent / 100.0);
+		return nortantis.editor.EditorRenderQuality.initialResolution(settings, resolution, browserResolutionPercent / 100.0);
 	}
 
 	private static Path findServiceConfigPath()
@@ -2041,7 +2044,9 @@ public class NortantisRestServer
 		TOPOLOGY("TOPOLOGY_LOGGING", TOPOLOGY_LOG_PREFIX),
 		OPTIMISTIC_RENDER("OPTIMISTIC_RENDER_LOGGING", OPTIMISTIC_RENDER_LOG_PREFIX),
 		GESTURE_BATCH("GESTURE_BATCH_LOGGING", GESTURE_BATCH_LOG_PREFIX),
-		PATCH_PIPELINE("PATCH_PIPELINE_LOGGING", PATCH_PIPELINE_LOG_PREFIX);
+		PATCH_PIPELINE("PATCH_PIPELINE_LOGGING", PATCH_PIPELINE_LOG_PREFIX),
+        WASM("WASM_LOGGING", "[nortantis-teavm]"),
+        ENGINE("ENGINE_LOGGING", "[nortantis-engine]");
 
 		final String configKey;
 		final String prefix;

@@ -24,6 +24,12 @@ public final class NortantisWasmEntrypoint
     private static EditorSession session;
     private static boolean initialized;
     private static boolean renderValid;
+    private static boolean timingLogging;
+
+    @JSExport public static void configureLogging(boolean timing, boolean engine) {
+        timingLogging=timing;
+        nortantis.util.Logger.setInfoLoggingEnabled(engine);
+    }
     private static double canonicalProjectResolution;
     private static double[][] topologyState;
     private static double[] topologyScratch = new double[32];
@@ -75,8 +81,8 @@ public final class NortantisWasmEntrypoint
     @JSExport public static JSPromise<JSObject> openStoredProject(byte[] bytes,double resolutionScale,OpenProgress progress) {
         return callAsync(() -> {
             MapSettings settings=MapSettings.fromJson(new String(bytes,StandardCharsets.UTF_8));
-            double canonicalResolution=settings.resolution;
-            settings.resolution=(canonicalResolution==0.0 ? 1.0 : canonicalResolution)*resolutionScale;
+            double canonicalResolution=settings.resolution==0.0 ? 1.0 : settings.resolution;
+            settings.resolution=EditorRenderQuality.initialResolution(settings,canonicalResolution,resolutionScale);
             return replaceSession(settings,canonicalResolution,progress);
         });
     }
@@ -112,7 +118,7 @@ public final class NortantisWasmEntrypoint
             EditorProjectFactory.applyDefaultProjectOptions(settings,size,blank,regionCount==0 ? null : regionCount,locale);
             EditorProjectFactory.fitResolutionToExactSquareSize(settings,size);
             double canonicalResolution=settings.resolution;
-            settings.resolution=canonicalResolution*resolutionScale;
+            settings.resolution=EditorRenderQuality.initialResolution(settings,canonicalResolution,resolutionScale);
             if(title!=null && !title.isBlank()) NameCreator.forcedTitle.set(title.trim());
             try {
                 return replaceSession(settings,canonicalResolution,progress);
@@ -200,7 +206,7 @@ public final class NortantisWasmEntrypoint
                 // Only terrain commands have a precise change set. Other tools may change settings without center IDs.
                 if(terrain && changed.isEmpty()) {
                     JSObject response=result(null,false,false,false);
-                    editTiming(type,(int)(copiedAt-startedAt),(int)(appliedAt-copiedAt),0,
+                    if(timingLogging) editTiming(type,(int)(copiedAt-startedAt),(int)(appliedAt-copiedAt),0,
                         (int)(System.currentTimeMillis()-appliedAt),0,false,0);
                     return response;
                 }
@@ -216,7 +222,7 @@ public final class NortantisWasmEntrypoint
                 } else {
                     renderStarted=true;
                     MapCreator creator=new MapCreator();
-                    creator.enableIncrementalTiming();
+                    if(timingLogging) creator.enableIncrementalTiming();
                     long passStartedAt=System.currentTimeMillis();
                     if(isTextCommand(command)) {
                         if(type.equals("text.add")) textChanged.add(settings.edits.text.get(settings.edits.text.size()-1));
@@ -228,25 +234,25 @@ public final class NortantisWasmEntrypoint
                     } else bounds=creator.incrementalUpdateForCentersAndEdges(settings,session.mapParts,session.map,changed,null,false,!isIconPlacementCommand(type));
                     if(bounds!=null) {
                         renderPasses++;
-                        logRenderPass(creator,renderPasses,passStartedAt,bounds);
+                        if(timingLogging) logRenderPass(creator,renderPasses,passStartedAt,bounds);
                     }
                     // Coastline smoothing/dashed borders can schedule a second, larger repaint.
                     if(!creator.centersToRedrawLowPriority.isEmpty()) {
                         passStartedAt=System.currentTimeMillis();
-                        creator.enableIncrementalTiming();
+                        if(timingLogging) creator.enableIncrementalTiming();
                         IntRectangle second=creator.incrementalUpdateForCentersAndEdges(settings,session.mapParts,session.map,
                             new HashSet<>(creator.centersToRedrawLowPriority.keySet()),null,true);
                         if(second!=null) {
                             renderPasses++;
-                            logRenderPass(creator,renderPasses,passStartedAt,second);
+                            if(timingLogging) logRenderPass(creator,renderPasses,passStartedAt,second);
                             bounds=union(bounds,second);
                         }
                     }
                 }
                 long renderedAt=System.currentTimeMillis();
                 session.commitHistory(historyBefore,command);
-                JSObject response=result(bounds,true,firstRegionPaint,commandMayChangeTopology(type),true);
-                editTiming(type,(int)(copiedAt-startedAt),(int)(appliedAt-copiedAt),
+                JSObject response=result(bounds,true,firstRegionPaint,commandMayChangeTopology(type),timingLogging);
+                if(timingLogging) editTiming(type,(int)(copiedAt-startedAt),(int)(appliedAt-copiedAt),
                     (int)(renderedAt-appliedAt),(int)(System.currentTimeMillis()-renderedAt),changed.size(),true,renderPasses);
                 return response;
             } catch(Exception error) {
@@ -263,8 +269,8 @@ public final class NortantisWasmEntrypoint
             requireRender();
             if(!action.equals("undo") && !action.equals("redo")) throw new IllegalArgumentException("Invalid history action");
             try {
-                boolean changed=restoreEditorHistory(session,action);
-                return result(changed ? fullBounds() : null,changed,changed);
+                HistoryFrame restored=restoreEditorHistoryFrame(session,action);
+                return result(restored.bounds(),restored.changed(),false,restored.topologyChanged());
             } catch(Exception error) { renderValid=false; throw error; }
         });
     }

@@ -122,6 +122,12 @@ public final class EditorProjectFactory
 		settings.worldSize = worldSizeForMapSize(size);
 		settings.regionCount = readRegionCount(requestedRegionCount, settings.worldSize, blank);
 		settings.resolution = MapSettings.defaultResolution;
+		if (size == 256)
+		{
+			settings.regionCount = Math.min(settings.regionCount, 2);
+			settings.cityProbability *= 0.5;
+			if (settings.editorMagicLocationCount != null) settings.editorMagicLocationCount = Math.min(2, settings.editorMagicLocationCount);
+		}
 		if (size == 256 || size == 512)
 		{
 			// Use a 1024-pixel design space so fonts, strokes and effects scale with the small output.
@@ -131,6 +137,13 @@ public final class EditorProjectFactory
 			settings.generatedWidth = 1024 - outsideBorder;
 			settings.generatedHeight = settings.generatedWidth;
 			settings.resolution = size / 1024.0;
+			// Modest typography floor for new small maps; keep original project units.
+			settings.titleFont = EditorRenderQuality.minimumFont(settings.titleFont, settings.resolution, 12);
+			settings.regionFont = EditorRenderQuality.minimumFont(settings.regionFont, settings.resolution, 10);
+			settings.mountainRangeFont = EditorRenderQuality.minimumFont(settings.mountainRangeFont, settings.resolution, 8);
+			settings.otherMountainsFont = EditorRenderQuality.minimumFont(settings.otherMountainsFont, settings.resolution, 8);
+			settings.citiesFont = EditorRenderQuality.minimumFont(settings.citiesFont, settings.resolution, 8);
+			settings.riverFont = EditorRenderQuality.minimumFont(settings.riverFont, settings.resolution, 8);
 			// Do not generate tens of thousands of frayed-edge polygons for a few hundred pixels.
 			settings.frayedBorderSize = Math.min(settings.frayedBorderSize, size == 256 ? 9 : 10);
 		}
@@ -207,8 +220,8 @@ public final class EditorProjectFactory
 	private static int worldSizeForMapSize(int size)
 	{
 		// Smaller maps need fewer polygons, not just fewer output pixels.
-		if (size <= 256) return 500;
-		if (size <= 512) return 1500;
+		if (size <= 256) return 128;
+		if (size <= 512) return 1250;
 		if (size <= 1024)
 		{
 			return 4000;
@@ -217,7 +230,7 @@ public final class EditorProjectFactory
 		{
 			return 12000;
 		}
-		return 8000;
+		return 12000;
 	}
 
 	public static void fitResolutionToExactSquareSize(MapSettings settings, int targetSize)

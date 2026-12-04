@@ -272,6 +272,15 @@ public class MapCreator implements WarningLogger
 	public IntRectangle incrementalUpdateForCentersAndEdges(final MapSettings settings, MapParts mapParts, Image fullSizedMap, Set<Integer> centersChangedIds, Set<Integer> edgesChangedIds,
 			boolean isLowPriorityChange, boolean terrainEffectsMayHaveChanged)
 	{
+		return incrementalUpdateForCentersAndEdges(settings, mapParts, fullSizedMap, centersChangedIds, edgesChangedIds,
+				isLowPriorityChange, terrainEffectsMayHaveChanged, null);
+	}
+
+	/** History can restore free icons without changing any center. Include their old and new bounds. */
+	public IntRectangle incrementalUpdateForCentersAndEdges(final MapSettings settings, MapParts mapParts, Image fullSizedMap,
+			Set<Integer> centersChangedIds, Set<Integer> edgesChangedIds, boolean isLowPriorityChange,
+			boolean terrainEffectsMayHaveChanged, Rectangle additionalIconBounds)
+	{
 		long stageStartedAt = incrementalTiming == null ? 0 : System.currentTimeMillis();
 		Set<Center> centersChanged;
 		if (centersChangedIds != null)
@@ -297,7 +306,7 @@ public class MapCreator implements WarningLogger
 				settings.areRegionBoundariesVisible(), settings.resolution);
 
 		stageStartedAt = incrementalTimingMark("graphMs", stageStartedAt);
-		Rectangle centersChangedBounds = WorldGraph.getBoundingBox(centersChanged);
+		Rectangle centersChangedBounds = Rectangle.add(WorldGraph.getBoundingBox(centersChanged), additionalIconBounds);
 
 		if (centersChangedBounds == null)
 		{

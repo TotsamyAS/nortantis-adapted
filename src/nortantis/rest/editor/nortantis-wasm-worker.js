@@ -11,8 +11,12 @@ let sessionId = null;
 const operationQueue = [];
 const previewQueue = [];
 let processing = false;
+let logging = {};
 
-function log(event, details = {}) { console.debug(`${LOG_PREFIX} ${event}`, details); }
+function log(event, details = {}) {
+    if (event.endsWith(':error')) console.error(`${LOG_PREFIX} ${event}`, details);
+    else if (logging.WASM_LOGGING) console.debug(`${LOG_PREFIX} ${event}`, details);
+}
 function errorText(error) {
     if (!(error instanceof Error)) return String(error);
     // TeaVM exposes the Java message through a getter; Firefox's native stack can omit it.
@@ -25,6 +29,7 @@ async function runtime() {
         importScripts(RUNTIME_URL);
         const instance = await TeaVM.wasmGC.load(WASM_URL, {stackDeobfuscator: {enabled: true}});
         instance.exports.main([]);
+        instance.exports.configureLogging(Boolean(logging.PATCH_PIPELINE_LOGGING), Boolean(logging.ENGINE_LOGGING));
         capabilities = JSON.parse(instance.exports.probe());
         log('runtime:ready', capabilities);
         return instance;
@@ -62,6 +67,7 @@ function transferableCopy(bytes) {
     throw new Error('Unexpected Wasm byte buffer');
 }
 async function handle(op, payload, reportProgress) {
+    if (op === 'init') logging = payload.logging || {};
     const {exports: java} = await runtime();
     if (op === 'init') {
         // Initialization starts when the editor mounts so projects can reuse the loaded resources.
@@ -126,7 +132,7 @@ async function processQueue() {
             }
             if (result.projectBytes instanceof ArrayBuffer) transfer.push(result.projectBytes);
             self.postMessage({id, ok:true, result}, transfer);
-            log('request:success', {op, durationMs:Math.round(performance.now()-startedAt),
+            if (logging.WASM_LOGGING) log('request:success', {op, durationMs:Math.round(performance.now()-startedAt),
                 queueMs:Math.round(startedAt-queuedAt),
                 ...(op === 'edit' ? {changed:result.changed, width:result.width, height:result.height,
                     transferPostMs:Math.round(performance.now()-transferStartedAt),

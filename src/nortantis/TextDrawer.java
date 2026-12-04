@@ -34,7 +34,6 @@ public class TextDrawer
 	// This is how far away from a river it's name will be drawn.
 	private final double riverNameRiseHeight = -10;
 	private final double cityYNameOffset = 4;
-	private final double thresholdForPuttingTitleOnLand = 0.3;
 
 	private Image landAndOceanBackground;
 	private CopyOnWriteArrayList<MapText> mapTexts;
@@ -148,8 +147,6 @@ public class TextDrawer
 			try (Painter p = map.createPainter())
 			{
 				p.setColor(settings.textColor);
-
-				addTitle(map, graph, nameCreator, p);
 
 				for (IconDrawTask city : cityDrawTasks)
 				{
@@ -507,75 +504,6 @@ public class TextDrawer
 		{
 			throw new RuntimeException("Unknown text type: " + type);
 		}
-	}
-
-	private void addTitle(Image map, WorldGraph graph, NameCreator nameCreator, Painter p)
-	{
-		List<Tuple2<TectonicPlate, Double>> oceanPlatesAndWidths = new ArrayList<>();
-		for (TectonicPlate plate : graph.plates)
-			if (plate.type == PlateType.Oceanic)
-				oceanPlatesAndWidths.add(new Tuple2<>(plate, findWidth(plate.centers)));
-
-		List<Tuple2<TectonicPlate, Double>> landPlatesAndWidths = new ArrayList<>();
-		for (TectonicPlate plate : graph.plates)
-			if (plate.type == PlateType.Continental)
-				landPlatesAndWidths.add(new Tuple2<>(plate, findWidth(plate.centers)));
-
-		List<Tuple2<TectonicPlate, Double>> titlePlatesAndWidths;
-		if (landPlatesAndWidths.size() > 0 && ((double) oceanPlatesAndWidths.size()) / landPlatesAndWidths.size() < thresholdForPuttingTitleOnLand)
-		{
-			titlePlatesAndWidths = landPlatesAndWidths;
-		}
-		else
-		{
-			titlePlatesAndWidths = oceanPlatesAndWidths;
-		}
-
-		// Try drawing the title in each plate in titlePlatesAndWidths, starting
-		// from the widest plate to the narrowest.
-		titlePlatesAndWidths.sort((t1, t2) -> -t1.getSecond().compareTo(t2.getSecond()));
-		for (Tuple2<TectonicPlate, Double> plateAndWidth : titlePlatesAndWidths)
-		{
-			try
-			{
-				if (drawNameFitIntoCenters(map, p, nameCreator.generateNameOfType(TextType.Title, TitleType.Decorated, true), extractLocationsFromCenters(plateAndWidth.getFirst().centers), graph,
-						settings.drawBoldBackground, true, TextType.Title))
-				{
-					return;
-				}
-
-				// The title didn't fit. Try drawing it with just a name.
-				if (drawNameFitIntoCenters(map, p, nameCreator.generateNameOfType(TextType.Title, TitleType.NameOnly, true), extractLocationsFromCenters(plateAndWidth.getFirst().centers), graph,
-						settings.drawBoldBackground, true, TextType.Title))
-				{
-					return;
-				}
-			}
-			catch (NotEnoughNamesException e)
-			{
-				throw new RuntimeException(e.getMessage());
-			}
-		}
-
-	}
-
-	private double findWidth(Set<Center> centers)
-	{
-		double min = Collections.min(centers, new Comparator<Center>()
-		{
-			public int compare(Center c1, Center c2)
-			{
-				return Double.compare(c1.loc.x, c2.loc.x);
-			}
-		}).loc.x;
-		double max = Collections.max(centers, new Comparator<Center>()
-		{
-			public int compare(Center c1, Center c2)
-			{
-				return Double.compare(c1.loc.x, c2.loc.x);
-			}
-		}).loc.x;
-		return max - min;
 	}
 
 	private Set<Point> extractLocationsFromCenters(Set<Center> centers)

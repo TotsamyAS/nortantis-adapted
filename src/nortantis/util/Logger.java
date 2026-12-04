@@ -6,6 +6,12 @@ import org.apache.commons.lang3.exception.ExceptionUtils;
 public class Logger
 {
 	private ILoggerTarget target;
+	private static boolean infoLoggingEnabled = true;
+
+	public static void setInfoLoggingEnabled(boolean enabled)
+	{
+		infoLoggingEnabled = enabled;
+	}
 
 	private Logger()
 	{
@@ -55,6 +61,7 @@ public class Logger
 
 	private static void println(final Object message, boolean isError)
 	{
+		if (!isError && !infoLoggingEnabled && !String.valueOf(message).startsWith("Warning:")) return;
 		if (getInstance().target != null && getInstance().target.isReadyForLogging())
 		{
 			PlatformFactory.getInstance().doInMainUIThreadAsynchronous(() ->

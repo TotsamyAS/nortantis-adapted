@@ -5,6 +5,10 @@ import nortantis.ImageAndMasks;
 import nortantis.Background;
 import nortantis.IconType;
 import nortantis.IconDrawer;
+import nortantis.IconDrawTask;
+import nortantis.FreeIconCollection;
+import nortantis.geom.Rectangle;
+import nortantis.geom.IntRectangle;
 import nortantis.GraphRiver;
 import nortantis.MapCreator;
 import nortantis.MapSettings;
@@ -2608,24 +2612,49 @@ public final class EditorCommands
 		result.append("]");
 	}
 
+	/** Multiset difference: keep removed and added icons, including coincident duplicates. */
+	static List<FreeIcon> changedHistoryIcons(FreeIconCollection current, FreeIconCollection target)
+	{
+		Map<FreeIcon, Integer> counts = new HashMap<>();
+		for (FreeIcon icon : current) counts.merge(icon, 1, Integer::sum);
+		for (FreeIcon icon : target) counts.merge(icon, -1, Integer::sum);
+		List<FreeIcon> changed = new ArrayList<>();
+		for (Map.Entry<FreeIcon, Integer> entry : counts.entrySet())
+			if (entry.getValue() != 0) changed.add(entry.getKey());
+		return changed;
+	}
+
+	public record HistoryFrame(boolean changed, IntRectangle bounds, boolean topologyChanged) { }
+
 	public static boolean restoreEditorHistory(EditorSession session, String action)
+	{
+		return restoreEditorHistoryFrame(session, action).changed();
+	}
+
+	public static HistoryFrame restoreEditorHistoryFrame(EditorSession session, String action)
 	{
 		MapSettings target = session.historyTarget(action);
 		if (target == null)
 		{
-			return false;
+			return new HistoryFrame(false, null, false);
 		}
 		MapSettings current = session.settings;
 		ensureEdits(current);
 		ensureEdits(target);
 		Set<Integer> changedCenters = new HashSet<>();
+		boolean topologyChanged = false;
 		Set<Integer> centerIds = new HashSet<>(current.edits.centerEdits.keySet());
 		centerIds.addAll(target.edits.centerEdits.keySet());
 		for (Integer centerId : centerIds)
 		{
-			if (!Objects.equals(current.edits.centerEdits.get(centerId), target.edits.centerEdits.get(centerId)))
+			CenterEdit from = current.edits.centerEdits.get(centerId);
+			CenterEdit to = target.edits.centerEdits.get(centerId);
+			if (!Objects.equals(from, to))
 			{
 				changedCenters.add(centerId);
+				// Pending/dormant tree records can differ without changing polygon geometry.
+				topologyChanged |= from == null || to == null || from.isWater != to.isWater
+						|| from.isLake != to.isLake || !Objects.equals(from.regionId, to.regionId);
 			}
 		}
 
@@ -2634,6 +2663,7 @@ public final class EditorCommands
 		changedRegions.removeIf(regionId -> Objects.equals(current.edits.regionEdits.get(regionId), target.edits.regionEdits.get(regionId)));
 		if (!changedRegions.isEmpty())
 		{
+			topologyChanged = true;
 			for (Center center : session.mapParts.graph.centers)
 			{
 				Integer currentRegion = getCenterRegionId(current, center);
@@ -2648,12 +2678,23 @@ public final class EditorCommands
 				|| !Objects.equals(current.edits.regionBoundaryLines, target.edits.regionBoundaryLines)
 				|| !Objects.equals(current.edits.roads, target.edits.roads) || !Objects.equals(current.edits.rivers, target.edits.rivers))
 		{
+			topologyChanged = true;
 			for (Center center : session.mapParts.graph.centers)
 			{
 				changedCenters.add(center.index);
 			}
 		}
 
+		// The icon drawer consumes CenterIcon/CenterTrees into FreeIcons during rendering.
+		// Compare persisted icons and include BOTH old and new raster extents, even when
+		// every center edit is identical (including unanchored icons).
+		Rectangle iconBounds = null;
+		for (FreeIcon icon : changedHistoryIcons(current.edits.freeIcons, target.edits.freeIcons))
+		{
+			IconDrawTask task = session.mapParts.iconDrawer.toIconDrawTask(icon);
+			if (task != null) iconBounds = Rectangle.add(iconBounds, task.createBounds());
+		}
+		if (iconBounds != null) iconBounds = iconBounds.pad(4, 4);
 		boolean textChanged = !Objects.equals(current.edits.text, target.edits.text);
 		List<MapText> changedText = new ArrayList<>();
 		if (textChanged)
@@ -2666,16 +2707,24 @@ public final class EditorCommands
 		try
 		{
 			MapCreator creator = new MapCreator();
-			if (!changedCenters.isEmpty())
+			IntRectangle bounds = null;
+			if (!changedCenters.isEmpty() || iconBounds != null)
 			{
-				creator.incrementalUpdateForCentersAndEdges(target, session.mapParts, session.map, changedCenters, null, false);
+				bounds = creator.incrementalUpdateForCentersAndEdges(target, session.mapParts, session.map, changedCenters, null, false, topologyChanged, iconBounds);
+				if (!creator.centersToRedrawLowPriority.isEmpty())
+				{
+					IntRectangle second = creator.incrementalUpdateForCentersAndEdges(target, session.mapParts, session.map,
+							new HashSet<>(creator.centersToRedrawLowPriority.keySet()), null, true);
+					if (second != null) bounds = bounds == null ? second : bounds.add(second);
+				}
 			}
 			if (textChanged && !changedText.isEmpty())
 			{
-				creator.incrementalUpdateText(target, session.mapParts, session.map, changedText);
+				IntRectangle textBounds = creator.incrementalUpdateText(target, session.mapParts, session.map, changedText);
+				if (textBounds != null) bounds = bounds == null ? textBounds : bounds.add(textBounds);
 			}
 			session.completeHistory(action, current);
-			return true;
+			return new HistoryFrame(true, bounds, topologyChanged);
 		}
 		catch (RuntimeException ex)
 		{
