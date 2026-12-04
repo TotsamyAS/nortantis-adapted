@@ -570,7 +570,9 @@ public class NortantisRestServer
 						input.get("vegetationBiomes") instanceof String ? (String) input.get("vegetationBiomes") : null,
 						input.get("fantasyStyle") instanceof String ? (String) input.get("fantasyStyle") : null,
 						input.get("cityArtPack") instanceof String ? (String) input.get("cityArtPack") : null,
-						input.get("cityGroup") instanceof String ? (String) input.get("cityGroup") : null);
+						input.get("cityGroup") instanceof String ? (String) input.get("cityGroup") : null,
+						input.get("selectedReliefPacks") instanceof String ? (String) input.get("selectedReliefPacks") : null,
+						input.get("selectedCityGroups") instanceof String ? (String) input.get("selectedCityGroups") : null);
 				applyDefaultProjectOptions(settings, input);
 				String title = input.get("name") instanceof String ? ((String) input.get("name")).trim() : "";
 				if (!title.isBlank())
@@ -643,7 +645,9 @@ public class NortantisRestServer
 						input.get("vegetationBiomes") instanceof String ? (String) input.get("vegetationBiomes") : null,
 						input.get("fantasyStyle") instanceof String ? (String) input.get("fantasyStyle") : null,
 						input.get("cityArtPack") instanceof String ? (String) input.get("cityArtPack") : null,
-						input.get("cityGroup") instanceof String ? (String) input.get("cityGroup") : null);
+						input.get("cityGroup") instanceof String ? (String) input.get("cityGroup") : null,
+						input.get("selectedReliefPacks") instanceof String ? (String) input.get("selectedReliefPacks") : null,
+						input.get("selectedCityGroups") instanceof String ? (String) input.get("selectedCityGroups") : null);
 			applyDefaultProjectOptions(settings, input);
 			settings.writeToFile(temp.toString());
 			send(exchange, 200, "application/octet-stream", Files.readAllBytes(temp));

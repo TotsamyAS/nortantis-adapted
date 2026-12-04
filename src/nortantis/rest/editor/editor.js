@@ -778,7 +778,7 @@
 		"do-chinese-wash/cities/settlements": "assets/expanded art packs/do-chinese-wash/cities/settlements/qianlong-cartography-uniquebuilding-15 width=28.png",
 		"do-chinese-wash/mountains/relief": "assets/expanded art packs/do-chinese-wash/mountains/relief/qianlong-cartography-mountains-25 width=21.png",
 		"do-engraving/cities/settlements": "assets/expanded art packs/do-engraving/cities/settlements/kmalexander-harrewyen-missions-2 width=28.png",
-		"do-japanese/cities/settlements": "assets/expanded art packs/do-japanese/cities/settlements/moronobu-mokuhanga-cartography-building-clusters-1 width=28.png",
+		"do-japanese/cities/settlements": "assets/expanded art packs/do-japanese/cities/settlements/moronobu-mokuhanga-cartography-fortress-towers-3 width=28.png",
 		"do-japanese/mountains/relief": "assets/expanded art packs/do-japanese/mountains/relief/moronobu-mokuhanga-cartography-mountains-13 width=21.png",
 		"do-japanese/trees/bamboo": "assets/expanded art packs/do-japanese/trees/bamboo/moronobu-mokuhanga-cartography-bamboo-2 height=20.png",
 		"do-japanese/trees/cherry": "assets/expanded art packs/do-japanese/trees/cherry/moronobu-mokuhanga-cartography-cherry-trees-1 height=20.png",
@@ -818,9 +818,30 @@
 		return image;
 	}
 	function renderArtChoices(containerId, options, selected, onChoose) {
+		const multiple = selected instanceof Set;
 		const container = byId(containerId);
 		container.replaceChildren();
 		for (const [value, text, key] of options) {
+			if (multiple) {
+				const row = document.createElement('label');
+				row.className = 'generation-choice';
+				const input = document.createElement('input');
+				input.type = 'checkbox'; input.checked = selected.has(value);
+				input.disabled = input.checked && selected.size === 1;
+				row.classList.toggle('is-selected', input.checked);
+				const caption = document.createElement('span'); caption.textContent = text;
+				row.append(generationPreview(key), caption, input);
+				input.onchange = () => {
+					if (input.checked) selected.add(value); else selected.delete(value);
+					for (const control of container.querySelectorAll('input')) {
+						control.disabled = control.checked && selected.size === 1;
+						control.parentElement.classList.toggle('is-selected', control.checked);
+					}
+					onChoose();
+				};
+				container.append(row);
+				continue;
+			}
 			const button = document.createElement('button');
 			button.type = 'button'; button.className = 'generation-choice';
 			button.setAttribute('aria-pressed', String(value === selected));
@@ -866,16 +887,19 @@
 				return [key, pack === 'nortantis' ? label(`city-${group}`) : label(`art-${pack}`), key];
 			}));
 		const choice = generationChoices.get(family) || {};
-		if (!relief.includes(choice.relief)) choice.relief = relief[0];
-		if (!cities.some(([key]) => key === choice.city)) choice.city = cities.find(([key]) => key === 'nortantis/cities/middle ages')?.[0] || cities[0]?.[0];
+		const availableSelection = (previous, options) => {
+			const valid = new Set(options.filter(key => previous?.has(key)));
+			return valid.size ? valid : new Set(options);
+		};
+		choice.relief = availableSelection(choice.relief, relief);
+		choice.city = availableSelection(choice.city, cities.map(([key]) => key));
 		generationChoices.set(family, choice);
 		renderArtChoices('generationFamilyList', families.map(id => [id, label(`fantasy-${id}`), (id === 'west' && hasPack('nortantis') ? 'nortantis/cities/middle ages' : cityPreviews[reliefPacks[id].find(hasPack)][0])]), family,
 			value => { generationFamily = value; fillGenerationArtPacks(); });
 		renderArtChoices('generationReliefList', relief.map(pack => [pack, label(`art-${pack}`), reliefPreviews[pack]]), choice.relief,
-			value => { choice.relief = value; fillGenerationArtPacks(); });
-		renderArtChoices('generationCityList', cities, choice.city,
-			value => { choice.city = value; fillGenerationArtPacks(); });
-		renderVegetationChoices(family, choice.relief);
+			() => renderVegetationChoices(family, relief.find(pack => choice.relief.has(pack))));
+		renderArtChoices('generationCityList', cities, choice.city, () => {});
+		renderVegetationChoices(family, relief.find(pack => choice.relief.has(pack)));
 	}
 	function selectedVegetationBiomes(family) {
 		const choices = vegetationChoices.get(family);
@@ -943,17 +967,35 @@
 	function renderAssetCredits() {
 		const list = byId('assetCreditsList');
 		list.replaceChildren();
-		const original = document.createElement('li');
-		const upstream = document.createElement('a'); upstream.href = byId('upstreamLink').href;
-		upstream.target = '_blank'; upstream.rel = 'noopener noreferrer'; upstream.textContent = 'Nortantis';
-		const originalCredit = document.createElement('span'); originalCredit.textContent = ` — ${label('assetCreditsOriginal')}`;
-		original.append(upstream, originalCredit); list.append(original);
+		const creditLink = (text, url) => {
+			const link = document.createElement('a');
+			link.href = url;
+			link.target = '_blank';
+			link.rel = 'noopener noreferrer';
+			link.textContent = text;
+			return link;
+		};
+		const appendCredit = (name, author, url, license, licenseUrl, note) => {
+			const row = document.createElement('tr');
+			const nameCell = document.createElement('td');
+			nameCell.append(creditLink(name, url));
+			const authorCell = document.createElement('td');
+			authorCell.textContent = author;
+			const licenseCell = document.createElement('td');
+			if (licenseUrl) licenseCell.append(creditLink(license, licenseUrl));
+			else licenseCell.textContent = license;
+			if (note) {
+				const detail = document.createElement('small');
+				detail.textContent = note;
+				licenseCell.append(detail);
+			}
+			row.append(nameCell, authorCell, licenseCell);
+			list.append(row);
+		};
+		appendCredit('Nortantis', label('assetCreditsOriginal'), byId('upstreamLink').href, label('assetCreditsUnspecified'));
 		for (const [name, author, url, license, licenseUrl] of assetCredits) {
-			const item = document.createElement('li');
-			const link = document.createElement('a'); link.href = url; link.target = '_blank'; link.rel = 'noopener noreferrer'; link.textContent = name;
-			const attribution = document.createElement('span'); attribution.textContent = ` — ${author} · `;
-			const licenseLink = document.createElement('a'); licenseLink.href = licenseUrl; licenseLink.target = '_blank'; licenseLink.rel = 'noopener noreferrer'; licenseLink.textContent = license;
-			item.append(link, attribution, licenseLink); list.append(item);
+			appendCredit(name, author, url, license, licenseUrl,
+				license === 'CC-BY-4.0' ? label('assetCreditsAdapted') : '');
 		}
 	}
 
@@ -3165,9 +3207,13 @@
 		const workspaceRequestId = ++state.workspaceRequestId;
 		const regionCount = blank ? null : Number(regionCountInput.value);
 		const choice = generationChoices.get(generationFamily);
-		if (!choice?.relief || !choice?.city) return;
-		const artPack = choice.relief;
-		const [cityArtPack, , cityGroup] = choice.city.split('/');
+		if (!choice?.relief?.size || !choice?.city?.size) return;
+		const reliefSelection = reliefPacks[generationFamily].filter(pack => choice.relief.has(pack));
+		const citySelection = [...choice.city].sort();
+		const artPack = reliefSelection[0];
+		const [cityArtPack, , cityGroup] = citySelection[0].split('/');
+		const selectedReliefPacks = reliefSelection.join(',');
+		const selectedCityGroups = citySelection.join(',');
 		const fantasyStyle = generationFamily;
 		const vegetationBiomes = selectedVegetationBiomes(fantasyStyle);
 		const previousWorkspaceReady = wasmSessionReady();
@@ -3185,7 +3231,7 @@
 					size,
 					blank,
 					regionCount,
-					artPack, vegetationBiomes, fantasyStyle, cityArtPack, cityGroup,
+					artPack, vegetationBiomes, fantasyStyle, cityArtPack, cityGroup, selectedReliefPacks, selectedCityGroups,
 					locale: state.locale || FALLBACK_LOCALE,
 					resolutionScale: browserResolutionScale
 				}, [], (phase) => {
@@ -3220,7 +3266,7 @@
 					size,
 					blank,
 					regionCount,
-					artPack, vegetationBiomes, fantasyStyle, cityArtPack, cityGroup,
+					artPack, vegetationBiomes, fantasyStyle, cityArtPack, cityGroup, selectedReliefPacks, selectedCityGroups,
 					locale: state.locale || FALLBACK_LOCALE
 				})
 			});
@@ -3803,7 +3849,7 @@
 				editingText ||
 				event.target instanceof HTMLSelectElement ||
 				(event.target instanceof Element &&
-					event.target.closest('.text-style-trigger, .text-style-menu, .generation-choice, .generation-biome, .icon-style summary, .asset-credits summary, .asset-credits a'))
+					event.target.closest('.text-style-trigger, .text-style-menu, .generation-choice, .generation-biome, .generation-biome-settings summary, .icon-style summary, .asset-credits summary, .asset-credits a'))
 			) return;
 			if (event.code === 'Space') {
 				state.space = true;

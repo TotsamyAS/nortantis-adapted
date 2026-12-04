@@ -389,53 +389,57 @@
 						<h2 data-label="generation"></h2>
 						<p class="muted" data-label="generationHint"></p>
 						<div class="field">
-							<span id="generationSizeLabel" data-label="mapSize"></span>
-							<div id="generationSizeDropdown" class="text-style-select compact-select" data-open="false">
-								<button
-									id="generationSizeTrigger"
-									class="text-style-trigger"
-									type="button"
-									aria-haspopup="listbox"
-									aria-expanded="false"
-									aria-controls="generationSizeMenu"
-									aria-labelledby="generationSizeLabel generationSizeValue"
-								>
-									<span id="generationSizeValue" class="text-style-sample"></span>
-									<svg class="text-style-chevron" aria-hidden="true"><use href="#icon-chevron-down" /></svg>
-								</button>
-								<div id="generationSizeMenu" class="text-style-menu compact-select-menu" role="listbox" aria-labelledby="generationSizeLabel" hidden></div>
-								<input id="generationSize" type="hidden" value="2048" />
-							</div>
-						</div>
-						<div class="field">
 							<span id="generationFamilyLabel" data-label="artProfile"></span>
 							<div id="generationFamilyList" class="generation-choices" role="group" aria-labelledby="generationFamilyLabel"></div>
 						</div>
-						<div class="field">
-							<span id="generationReliefLabel" data-label="generationRelief"></span>
-							<div id="generationReliefList" class="generation-choices" role="group" aria-labelledby="generationReliefLabel"></div>
-						</div>
-						<div class="field">
-							<span id="generationCityLabel" data-label="generationCities"></span>
-							<div id="generationCityList" class="generation-choices" role="group" aria-labelledby="generationCityLabel"></div>
-						</div>
-						<div class="field" id="vegetationBiomeField">
-							<span data-label="vegetationBiomes"></span>
-							<div id="vegetationBiomeList"></div>
-							<p class="muted" data-label="vegetationBiomeHint"></p>
-						</div>
-						<label class="field">
-							<span data-label="regionCount"></span>
-							<input
-								id="regionCount"
-								type="number"
-								min="2"
-								max="20"
-								step="1"
-								value="3"
-								inputmode="numeric"
-							/>
-						</label>
+						<details class="generation-biome-settings">
+							<summary data-label="generationAdvancedSettings"></summary>
+							<div class="generation-settings-content">
+								<div class="field">
+									<span id="generationSizeLabel" data-label="mapSize"></span>
+									<div id="generationSizeDropdown" class="text-style-select compact-select" data-open="false">
+										<button
+											id="generationSizeTrigger"
+											class="text-style-trigger"
+											type="button"
+											aria-haspopup="listbox"
+											aria-expanded="false"
+											aria-controls="generationSizeMenu"
+											aria-labelledby="generationSizeLabel generationSizeValue"
+										>
+											<span id="generationSizeValue" class="text-style-sample"></span>
+											<svg class="text-style-chevron" aria-hidden="true"><use href="#icon-chevron-down" /></svg>
+										</button>
+										<div id="generationSizeMenu" class="text-style-menu compact-select-menu" role="listbox" aria-labelledby="generationSizeLabel" hidden></div>
+										<input id="generationSize" type="hidden" value="2048" />
+									</div>
+								</div>
+								<div class="field">
+									<span id="generationReliefLabel" data-label="generationRelief"></span>
+									<div id="generationReliefList" class="generation-choices" role="group" aria-labelledby="generationReliefLabel"></div>
+								</div>
+								<div class="field">
+									<span id="generationCityLabel" data-label="generationCities"></span>
+									<div id="generationCityList" class="generation-choices" role="group" aria-labelledby="generationCityLabel"></div>
+								</div>
+								<div class="field" id="vegetationBiomeField">
+									<span id="vegetationBiomeLabel" data-label="vegetationBiomes"></span>
+									<div id="vegetationBiomeList" role="group" aria-labelledby="vegetationBiomeLabel"></div>
+								</div>
+								<label class="field">
+									<span data-label="regionCount"></span>
+									<input
+										id="regionCount"
+										type="number"
+										min="2"
+										max="20"
+										step="1"
+										value="3"
+										inputmode="numeric"
+									/>
+								</label>
+							</div>
+						</details>
 						<div class="button-stack">
 							<button
 								id="generateMap"
@@ -698,7 +702,7 @@
 					<section class="tool-view" data-tool-panel="about">
 						<h2 data-label="aboutTitle"></h2>
 						<p class="muted" data-label="aboutDescription"></p>
-						<div class="button-stack">
+						<div class="button-stack about-links">
 							<a
 								id="upstreamLink"
 								class="ui-button"
@@ -719,7 +723,16 @@
 						<details class="asset-credits">
 							<summary data-label="assetCredits"></summary>
 							<p class="muted" data-label="assetCreditsModified"></p>
-							<ul id="assetCreditsList"></ul>
+							<table class="asset-credits-table">
+								<thead>
+									<tr>
+										<th scope="col" data-label="assetCreditsName"></th>
+										<th scope="col" data-label="assetCreditsAuthor"></th>
+										<th scope="col" data-label="assetCreditsLicense"></th>
+									</tr>
+								</thead>
+								<tbody id="assetCreditsList"></tbody>
+							</table>
 						</details>
 					</section>
 				</div>

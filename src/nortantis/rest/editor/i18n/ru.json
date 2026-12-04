@@ -117,7 +117,7 @@
 	"aboutTitle": "О редакторе",
 	"aboutDescription": "Редактор региональных карт создан на основе Nortantis. Исходный проект и адаптированный форк доступны по ссылкам ниже.",
 	"upstream": "Исходный код Nortantis",
-	"fork": "Исходный код адаптированного форка",
+	"fork": "Адаптированная версия для Владыки Подземелий",
 	"genericError": "Не удалось выполнить действие с региональной картой.",
 	"statuses": {
 		"loadingProject": "Загрузка рабочей области...",
@@ -178,8 +178,8 @@
 	"art-do-chinese-wash": "Китайская акварель",
 	"art-do-symbols": "Контурные символы",
 	"art-do-fantasy-ink": "Фэнтезийные символы",
+	"generationAdvancedSettings": "Подробные настройки",
 	"vegetationBiomes": "Растительность биомов",
-	"vegetationBiomeHint": "Отключение убирает автоматическую растительность, но не изменяет географию и рельеф.",
 	"biome-temperate": "Умеренные леса",
 	"biome-taiga": "Тайга",
 	"biome-shrubland": "Кустарники и редколесье",
@@ -224,6 +224,11 @@
 	"city-middle ages": "Средневековые поселения",
 	"biome-marsh": "Болота",
 	"assetCredits": "Источники и авторы ассетов",
-	"assetCreditsModified": "Изображения обработаны: монохромная графика, прозрачность, обрезка, изменение размера и оптимизация PNG. Harrewyn: автор PNG-конверсии пока не уточнён.",
-	"assetCreditsOriginal": "Исходный проект: jeheydorn; авторство отдельных изображений не уточнено."
+	"assetCreditsModified": "Ассеты для редактора были использованы из следующих источников:",
+	"assetCreditsName": "Название",
+	"assetCreditsAuthor": "Автор",
+	"assetCreditsLicense": "Лицензия",
+	"assetCreditsOriginal": "jeheydorn (проект)",
+	"assetCreditsUnspecified": "Не уточнена",
+	"assetCreditsAdapted": "Изображения адаптированы"
 }

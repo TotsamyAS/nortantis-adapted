@@ -35,6 +35,12 @@ public final class EditorProjectFactory
 
 	public static MapSettings generateSettings(String requestedArtPack, String vegetationBiomes, String family, String cityPack, String cityGroup)
 	{
+		return generateSettings(requestedArtPack, vegetationBiomes, family, cityPack, cityGroup, null, null);
+	}
+
+	public static MapSettings generateSettings(String requestedArtPack, String vegetationBiomes, String family, String cityPack, String cityGroup,
+			String selectedReliefPacks, String selectedCityGroups)
+	{
 		String artPack = requestedArtPack == null || requestedArtPack.isBlank() ? Assets.installedArtPack : requestedArtPack;
 		if ((!Assets.installedArtPack.equals(artPack) && !Assets.isExpandedArtPack(artPack)) || !Assets.artPackExists(artPack, null))
 		{
@@ -56,8 +62,41 @@ public final class EditorProjectFactory
 			settings.editorFantasyStyle = family;
 			settings.editorCityArtPack = cityPack;
 			settings.cityIconTypeName = cityGroup;
+			settings.editorReliefPacks = validateReliefPacks(family, selectedReliefPacks, artPack);
+			settings.editorCityGroups = validateCityGroups(family, selectedCityGroups, cityPack + "/cities/" + cityGroup);
 		}
 		return settings;
+	}
+
+	private static String validateReliefPacks(String family, String selection, String primary)
+	{
+		if (selection == null || selection.isBlank()) return null;
+		java.util.Set<String> packs = new java.util.LinkedHashSet<>();
+		for (String pack : selection.split(",", -1))
+		{
+			if (!ArtProfileVegetation.allowsRelief(family, pack) || !Assets.artPackExists(pack, null))
+				throw new IllegalArgumentException("Invalid relief pack: " + pack);
+			packs.add(pack);
+		}
+		if (!packs.contains(primary)) throw new IllegalArgumentException("Missing primary relief pack");
+		return String.join(",", packs);
+	}
+
+	private static String validateCityGroups(String family, String selection, String primary)
+	{
+		if (selection == null || selection.isBlank()) return null;
+		java.util.Set<String> groups = new java.util.LinkedHashSet<>();
+		for (String key : selection.split(",", -1))
+		{
+			String[] parts = key.split("/", -1);
+			if (parts.length != 3 || !"cities".equals(parts[1]) || parts[2].startsWith("magic-")
+					|| !ArtProfileVegetation.allowsCities(family, parts[0]) || !Assets.artPackExists(parts[0], null)
+					|| !ImageCache.getInstance(parts[0], null).getIconGroupNames(IconType.cities).contains(parts[2]))
+				throw new IllegalArgumentException("Invalid city group: " + key);
+			groups.add(key);
+		}
+		if (!groups.contains(primary)) throw new IllegalArgumentException("Missing primary city group");
+		return String.join(",", groups);
 	}
 
 	public static void applyDefaultProjectOptions(MapSettings settings, int size, boolean blank, Integer requestedRegionCount, String locale)

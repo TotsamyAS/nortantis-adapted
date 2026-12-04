@@ -63,6 +63,8 @@ public class IconDrawer
 	private final String vegetationBiomes;
 	private final String editorFantasyStyle;
 	private final String editorCityArtPack;
+	private final String editorReliefPacks;
+	private final String editorCityGroups;
 	public static final Biome sandDunesBiome = Biome.TEMPERATE_DESERT;
 	private Map<IconType, Color> fillColorsByType;
 	private Map<IconType, HSBColor> iconFilterColorsByType;
@@ -100,6 +102,8 @@ public class IconDrawer
 		this.vegetationBiomes = settings.vegetationBiomes;
 		this.editorFantasyStyle = settings.editorFantasyStyle;
 		this.editorCityArtPack = settings.editorCityArtPack;
+		this.editorReliefPacks = settings.editorReliefPacks;
+		this.editorCityGroups = settings.editorCityGroups;
 		this.resolutionScale = settings.resolution;
 
 		if (!settings.edits.isInitialized())
@@ -1786,6 +1790,19 @@ public class IconDrawer
 		}
 
 		List<String> cityNames = new ArrayList<>(cityIcons.keySet());
+		Map<String, List<String>> selectedCities = new java.util.LinkedHashMap<>();
+		if (editorCityGroups != null && ArtProfileVegetation.isFamily(editorFantasyStyle))
+		{
+			for (String key : editorCityGroups.split(","))
+			{
+				String[] parts = key.split("/", -1);
+				if (parts.length != 3 || !"cities".equals(parts[1]) || parts[2].startsWith("magic-")
+						|| !ArtProfileVegetation.allowsCities(editorFantasyStyle, parts[0]) || !Assets.artPackExists(parts[0], customImagesPath)) continue;
+				List<String> names = new ArrayList<>(ImageCache.getInstance(parts[0], customImagesPath).getIconsByNameForGroup(IconType.cities, parts[2]).keySet());
+				if (!names.isEmpty()) selectedCities.put(key, names);
+			}
+		}
+		List<String> cityKeys = new ArrayList<>(selectedCities.keySet());
 
 		List<IconDrawTask> cities = new ArrayList<>();
 
@@ -1793,8 +1810,17 @@ public class IconDrawer
 		{
 			if (c.isCity)
 			{
-				String cityName = cityNames.get(rand.nextInt(cityNames.size()));
-				FreeIcon icon = new FreeIcon(resolutionScale, c.loc, 1.0, IconType.cities, artPackForCities, cityTypeToUse, cityName, c.index, fillColorsByType.get(IconType.cities),
+				String pack = artPackForCities;
+				String group = cityTypeToUse;
+				List<String> names = cityNames;
+				if (!cityKeys.isEmpty())
+				{
+					String key = cityKeys.get(cityKeys.size() == 1 ? 0 : rand.nextInt(cityKeys.size()));
+					String[] parts = key.split("/", -1);
+					pack = parts[0]; group = parts[2]; names = selectedCities.get(key);
+				}
+				String cityName = names.get(rand.nextInt(names.size()));
+				FreeIcon icon = new FreeIcon(resolutionScale, c.loc, 1.0, IconType.cities, pack, group, cityName, c.index, fillColorsByType.get(IconType.cities),
 						iconFilterColorsByType.get(IconType.cities), maximizeOpacityByType.get(IconType.cities), fillWithColorByType.get(IconType.cities));
 				IconDrawTask task = toIconDrawTask(icon);
 				if (!isContentBottomTouchingWater(icon) && !isNeighborACity(c))
@@ -1819,15 +1845,36 @@ public class IconDrawer
 	 */
 	public void addOrUnmarkMountainsAndHills(List<Set<Center>> mountainAndHillGroups)
 	{
-		String artPackForMountains;
-		if (!Assets.isExpandedArtPack(artPackForNewMap) && ImageCache.getInstance(artPackForNewMap, customImagesPath).getIconGroupsAsListsForType(IconType.mountains).isEmpty())
+		List<String> packs = new ArrayList<>();
+		if (editorReliefPacks != null && ArtProfileVegetation.isFamily(editorFantasyStyle))
+			for (String pack : editorReliefPacks.split(","))
+				if (ArtProfileVegetation.allowsRelief(editorFantasyStyle, pack) && Assets.artPackExists(pack, customImagesPath) && !packs.contains(pack)) packs.add(pack);
+		if (packs.size() <= 1)
 		{
-			Logger.println("The selected art pack, '" + artPackForNewMap + "', has no mountains. Mountains from the '" + Assets.installedArtPack + "' art pack will be used instead.");
+			addMountainsAndHillsFromPack(mountainAndHillGroups, packs.isEmpty() ? artPackForNewMap : packs.get(0));
+			return;
+		}
+		// Keep mountains and surrounding hills in the same source pack within each range.
+		Map<String, List<Set<Center>>> groupsByPack = new java.util.LinkedHashMap<>();
+		for (Set<Center> group : mountainAndHillGroups)
+		{
+			String pack = packs.get(rand.nextInt(packs.size()));
+			groupsByPack.computeIfAbsent(pack, ignored -> new ArrayList<>()).add(group);
+		}
+		for (var entry : groupsByPack.entrySet()) addMountainsAndHillsFromPack(entry.getValue(), entry.getKey());
+	}
+
+	private void addMountainsAndHillsFromPack(List<Set<Center>> mountainAndHillGroups, String reliefPack)
+	{
+		String artPackForMountains;
+		if (!Assets.isExpandedArtPack(reliefPack) && ImageCache.getInstance(reliefPack, customImagesPath).getIconGroupsAsListsForType(IconType.mountains).isEmpty())
+		{
+			Logger.println("The selected art pack, '" + reliefPack + "', has no mountains. Mountains from the '" + Assets.installedArtPack + "' art pack will be used instead.");
 			artPackForMountains = Assets.installedArtPack;
 		}
 		else
 		{
-			artPackForMountains = artPackForNewMap;
+			artPackForMountains = reliefPack;
 		}
 
 		// Maps mountain range ids (the ids in the file names) to list of
@@ -1840,14 +1887,14 @@ public class IconDrawer
 		}
 
 		String artPackForHills;
-		if (!Assets.isExpandedArtPack(artPackForNewMap) && ImageCache.getInstance(artPackForNewMap, customImagesPath).getIconGroupsAsListsForType(IconType.hills).isEmpty())
+		if (!Assets.isExpandedArtPack(reliefPack) && ImageCache.getInstance(reliefPack, customImagesPath).getIconGroupsAsListsForType(IconType.hills).isEmpty())
 		{
-			Logger.println("The selected art pack, '" + artPackForNewMap + "', has no hills. Hills from the '" + Assets.installedArtPack + "' art pack will be used instead.");
+			Logger.println("The selected art pack, '" + reliefPack + "', has no hills. Hills from the '" + Assets.installedArtPack + "' art pack will be used instead.");
 			artPackForHills = Assets.installedArtPack;
 		}
 		else
 		{
-			artPackForHills = artPackForNewMap;
+			artPackForHills = reliefPack;
 		}
 
 		// Maps mountain range ids (the ids in the file names) to list of hill
@@ -1892,7 +1939,7 @@ public class IconDrawer
 					rangeMap.put(c.mountainRangeId, fileNameRangeId);
 				}
 
-				if (fileNameRangeId == null && Assets.isExpandedArtPack(artPackForNewMap) && !hillImagesById.isEmpty())
+				if (fileNameRangeId == null && Assets.isExpandedArtPack(reliefPack) && !hillImagesById.isEmpty())
 				{
 					fileNameRangeId = new ArrayList<>(hillImagesById.keySet()).get(rand.nextInt(hillImagesById.keySet().size()));
 					rangeMap.put(c.mountainRangeId, fileNameRangeId);
