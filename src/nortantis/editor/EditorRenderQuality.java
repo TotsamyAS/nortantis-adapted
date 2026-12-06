@@ -24,9 +24,15 @@ public final class EditorRenderQuality
     public static double initialResolution(MapSettings settings, double canonicalResolution, double requestedScale)
     {
         double side = canonicalLongestSide(settings, canonicalResolution);
-        // Fixed 512 px working raster for tiny maps; no zoom-triggered render. Export remains canonical.
+        // Fixed 512 px working raster for tiny maps; no zoom-triggered render.
         double scale = side <= 256.01 ? 2.0 : side <= 512.01 ? 1.0 : requestedScale;
         return canonicalResolution * scale;
+    }
+
+    /** Match the tiny-map working raster for exports, without changing saved project resolution. */
+    public static double exportResolution(MapSettings settings)
+    {
+        return initialResolution(settings, settings.resolution, 1.0);
     }
 
     /** Keep generated default typography readable at the canonical small-map size, without changing user-edited fonts. */

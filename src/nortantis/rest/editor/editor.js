@@ -2369,6 +2369,20 @@
 		}
 	}
 
+	function isTinyExportProject(projectBase64) {
+		const settings = JSON.parse(new TextDecoder().decode(base64ToBytes(projectBase64)));
+		const border = settings.drawBorder && settings.borderPosition === 'Outside map'
+			? 2 * settings.borderWidth : 0;
+		const side = (Math.max(settings.generatedWidth, settings.generatedHeight) + border)
+			* settings.resolution;
+		return Number.isFinite(side) && side > 0 && side <= 256.01;
+	}
+
+	function encodeWorkingMap(mimeType) {
+		// Only the authoritative raster, not the DOM/SVG overlay or optimistic brush feedback.
+		return new Promise((resolve) => map.toBlob(resolve, mimeType));
+	}
+
 	async function exportProject() {
 		if (!state.sessionId || state.exportPreparing || state.host.exporting) return;
 		const sessionId = state.sessionId;
@@ -2382,7 +2396,14 @@
 			await previewPatchQueue;
 			if (state.sessionId !== sessionId) throw new Error('Editor session changed');
 			const previewBase64 = createProjectThumbnailBase64();
-			const image = await renderMapImage(() => base64ToBytes(projectBase64).buffer, 'image/jpeg');
+			const tiny = isTinyExportProject(projectBase64);
+			const format = tiny ? 'png' : 'jpg';
+			const mimeType = tiny ? 'image/png' : 'image/jpeg';
+			const workingImage = tiny && map.width === 512 && map.height === 512
+				? await encodeWorkingMap(mimeType) : null;
+			const image = workingImage?.size > 0 && workingImage.type === mimeType
+				? workingImage
+				: await renderMapImage(() => base64ToBytes(projectBase64).buffer, mimeType);
 			if (state.sessionId !== sessionId) throw new Error('Editor session changed');
 			if (previewBase64)
 				state.projectPreviewData[sessionId] = `data:image/jpeg;base64,${previewBase64}`;
@@ -2392,7 +2413,7 @@
 				projectBase64,
 				previewBase64,
 				image,
-				format: 'jpg'
+				format
 			});
 		} catch {
 			state.exportPreparing = false;

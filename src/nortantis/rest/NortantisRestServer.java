@@ -758,6 +758,11 @@ public class NortantisRestServer
 			}
 			Files.write(project, projectBytes);
 			MapSettings settings = new MapSettings(project.toString());
+			// An editor session retains its own render resolution; standalone exports match tiny-map preview quality.
+			if (sessionId == null)
+			{
+				settings.resolution = nortantis.editor.EditorRenderQuality.exportResolution(settings);
+			}
 			ImageCache.clear();
 			MapParts mapParts = sessionId == null ? null : new MapParts();
 			Image result = new MapCreator().createMap(settings, maxDimensions, mapParts);

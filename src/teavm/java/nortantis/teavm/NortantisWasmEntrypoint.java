@@ -92,6 +92,7 @@ public final class NortantisWasmEntrypoint
             if(!"image/png".equals(mimeType) && !"image/jpeg".equals(mimeType))
                 throw new IllegalArgumentException("Unsupported map image format");
             MapSettings settings=MapSettings.fromJson(new String(bytes,StandardCharsets.UTF_8));
+            settings.resolution=EditorRenderQuality.exportResolution(settings);
             Dimension limit=maxDimensionPixels > 0 ? new Dimension(maxDimensionPixels,maxDimensionPixels) : null;
             MapParts parts=new MapParts();
             MapCreator creator=new MapCreator();
